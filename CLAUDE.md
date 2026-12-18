@@ -127,7 +127,7 @@ mostra a que horas o Pluggy realmente visita — aí dá para alinhar o gatilho.
 Precedência, verificada contra dados reais do Itaú (fecha dia 3, vence dia 10):
 
 1. **BILL** — transação `POSTED` tem `billId`; o mês vem do `dueDate` da fatura. É a fonte mais confiável.
-2. **AGENDADA** — parcela futura. O banco a entrega datada com o **vencimento da fatura** em que vai cair, não com a data da compra; então o mês é o da própria data, sem passar pelo ciclo. Exige as duas condições: ser parcela **e** ter data no futuro.
+2. **AGENDADA** — parcela futura. O banco a entrega datada com o **vencimento da fatura** em que vai cair, não com a data da compra; então o mês é o da própria data, sem passar pelo ciclo. Exige três condições: ser parcela, ter data no futuro **e a data cair no vencimento** (`_dataDeVencimento`: até 5 dias depois do dia de vencimento, por causa de fim de semana e feriado). Desde dez/2026 o Itaú data as parcelas de compras **novas** no último dia do mês anterior à fatura (31/12 para a de janeiro); essa data não é vencimento e vai para o CICLO, que acerta (31/12 → janeiro, 31/01 → fevereiro). As de compras antigas seguem no vencimento (11/01) e continuam AGENDADA.
 3. **CICLO** — compra normal, calculada pelo dia de fechamento. Compra **no** dia do fechamento já cai na fatura seguinte (`>=`, não `>`).
 4. **FORECAST/ESTIMADO** — último recurso.
 
@@ -390,6 +390,10 @@ O botão Run do Apps Script **não passa parâmetros** — por isso existe `Atal
     `qa-app.cjs` recusa px nesses controles.
 
     **Regra:** todo grid que empilha conteúdo de largura imprevisível usa `grid-cols-N` (que o Tailwind gera como `repeat(N,minmax(0,1fr))`) ou `minmax(0,1fr)` escrito à mão. A seção 18 do `qa-app.cjs` é uma análise estática do fonte que cobre os dois casos — layout não dá para executar no QA, mas a causa dá para ler. Ela achou uma ocorrência que eu tinha deixado passar no mesmo commit em que nasceu.
+
+22. **Duas parcelas da mesma compra no mesmo mês** — o Itaú passou a datar a parcela futura de compra nova no fim do mês anterior à fatura, e a AGENDADA lia isso como vencimento: SHEIN 6x de 12/11/2026 teve a 02/06 (31/12) e a 03/06 (31/01) as duas em janeiro. Resolvido exigindo que a data seja a do vencimento para valer como AGENDADA (ver a regra acima).
+23. **Compra parcelada partida em duas na projeção** — sem `valor_total` do Pluggy, a chave usava valor × parcelas arredondado, e a primeira parcela carrega os centavos (213,63 contra 213,58 → R$ 1.282 contra R$ 1.281). Viravam duas compras, e a projeção de uma repetia por cima as parcelas da outra. `chaveCompra` usa a **data da compra** quando existe, e `mesmaCompra` separa compras da mesma loja no mesmo dia pelo valor da parcela, com folga de um centavo por parcela.
+24. **Fonte de tamanho sumindo e botão ignorando `text-*`** — o `cn()` (twMerge) tratava `text-micro`, `text-body` etc. como **cor** e descartava o tamanho quando havia também uma cor de texto na mesma lista; e o reset `button{font-size:inherit}` sem camada vencia os utilitários do Tailwind. Resolvido com `extendTailwindMerge` (os oito degraus registrados como `font-size`) em `src/lib/utils.js` e o reset movido para `@layer base` no `index.css`.
 
 > **Padrão recorrente, não coincidência.** Esta é a terceira aparição da mesma família — `mes_ref` virando `Date`, dia de fechamento virando `1900-01-02`, agora a data do sync. A causa é sempre a mesma: **valor gravado com tipo, lido de volta como texto localizado**. A API do Sheets devolve VALOR FORMATADO, então tudo que o Apps Script grava tipado volta ao app na localização da planilha. Regra prática: **o que o app vai ler, o Apps Script grava como texto** (ISO para data/hora, número puro com `setNumberFormat('0')` para dia do mês) — e nunca confiar em `new Date(string)` para valor vindo da planilha.
 

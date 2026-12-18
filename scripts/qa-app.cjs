@@ -45,7 +45,7 @@ const alvos = [
   'function rowToAjuste(', 'function ajusteToRow(', 'function ajusteVazio(',
   'function nomeCartao(', 'function classificaAuto(',
   'function mergeFatura(', 'function totalFatura(',
-  'function mesProximo(', 'function chaveCompra(', 'function projetarParcelas(',
+  'function mesProximo(', 'function chaveCompra(', 'function mesmaCompra(', 'function projetarParcelas(',
   'function semSufixoParcela(',
   'function participantes(', 'function valorDe(', 'function donoCanonico(',
   'function terceirosDe(', 'function chavePago(', 'function chaveGrupo(',
@@ -421,6 +421,22 @@ console.log('\n=== 11. semSufixoParcela ===');
   ];
   const chaves = new Set(samsung.map(ctx.chaveCompra));
   eq('3 parcelas da mesma compra → 1 chave só', chaves.size, 1);
+  // SHEIN 6x real: sem valor_total e a 1ª parcela com os centavos.
+  const shein = [
+    { accountId: 'acc-1', nome: 'SHEIN *DDF SILVA', parcelaTotal: 6, parcelaNum: 1, valor: 213.63, valorTotal: 0, dataCompra: '2026-11-12' },
+    { accountId: 'acc-1', nome: 'SHEIN *DDF SILVA', parcelaTotal: 6, parcelaNum: 2, valor: 213.58, valorTotal: 0, dataCompra: '2026-11-12' },
+  ];
+  eq('1ª parcela com centavos a mais, mesma data de compra → 1 chave', new Set(shein.map(ctx.chaveCompra)).size, 1);
+  eq('sem a data, o valor arredondado separa (o defeito que a data resolve)',
+    new Set(shein.map(t => ctx.chaveCompra({ ...t, dataCompra: '' }))).size, 2);
+  {
+    const proj = ctx.projetarParcelas(shein.map((t, i) => ({ ...t, id: 's' + i, natureza: 'COMPRA', status: 'POSTED',
+      mesRef: i ? '2027-01' : '2026-12', fingerprint: 'f' + i })), {}, [], [{ accountId: 'acc-1', nome: 'Black' }], '2026-12', 12);
+    eq('SHEIN real: uma compra só na projeção', proj.compras.length, 1);
+    eq('  e cada mês com UMA parcela dela', proj.porMes.slice(0, 7).map(m => m.qtd), [1, 1, 1, 1, 1, 1, 0]);
+  }
+  eq('mesma loja, outra data → outra compra',
+    new Set([shein[0], { ...shein[0], dataCompra: '2026-12-01' }].map(ctx.chaveCompra)).size, 2);
 
   const r11 = ctx.projetarParcelas(samsung, {}, [], [{ accountId: 'acc-1', nome: 'Black' }],
                                    '2026-08', 12);

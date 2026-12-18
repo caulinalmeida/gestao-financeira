@@ -196,8 +196,18 @@ function _derivarMesPelaData(tx, mapaFaturas, diaFechamento, diaVencimento) {
   // Exige as DUAS condições — ser parcela e estar no futuro. Só "data no
   // futuro" seria largo demais: pega compra com data alguns dias à frente,
   // que é compra de verdade e precisa do ciclo.
+  //
+  // E uma TERCEIRA desde dez/2026: a data tem que ser a do vencimento. O Itaú
+  // passou a datar as parcelas de compras novas no ÚLTIMO DIA do mês anterior
+  // à fatura (31/12 para a de janeiro, 31/01 para a de fevereiro), enquanto as
+  // de compras antigas seguem no vencimento (11/01, 10/02). Lida como
+  // vencimento, a data de fim de mês punha cada parcela um mês antes: a 02/06
+  // e a 03/06 da mesma compra caíam as duas em janeiro. Fora da janela do
+  // vencimento a data é de processamento, e quem decide é o ciclo, como numa
+  // compra comum: 31/12 → janeiro, 31/01 → fevereiro.
   var dt = new Date(tx.date);
-  if (Number(meta.totalInstallments) > 1 && !isNaN(dt.getTime()) && dt.getTime() > Date.now()) {
+  if (Number(meta.totalInstallments) > 1 && !isNaN(dt.getTime()) && dt.getTime() > Date.now() &&
+      _dataDeVencimento(dt, diaVencimento)) {
     return { mes: _mesKey(dt.getUTCFullYear(), dt.getUTCMonth()), origem: 'AGENDADA' };
   }
 
@@ -212,6 +222,20 @@ function _derivarMesPelaData(tx, mapaFaturas, diaFechamento, diaVencimento) {
 
   var d = new Date(tx.date);
   return { mes: _mesKey(d.getUTCFullYear(), d.getUTCMonth()), origem: 'FORECAST' };
+}
+
+/**
+ * A data cai no vencimento da fatura? Até 5 dias depois do dia de vencimento,
+ * porque o vencimento num fim de semana ou feriado anda para o dia útil
+ * seguinte (10/10/2026 foi sábado, e a parcela veio datada 13/10).
+ *
+ * Sem dia de vencimento conhecido, não há como julgar: vale a data, que é o
+ * comportamento de antes.
+ */
+function _dataDeVencimento(dt, diaVencimento) {
+  if (!diaVencimento) return true;
+  var dif = dt.getUTCDate() - Number(diaVencimento);
+  return dif >= 0 && dif <= 5;
 }
 
 /**

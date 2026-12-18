@@ -140,7 +140,9 @@ eq('fecha 25 / vence 5 do mês seguinte: compra 10/08 → set', r.mes, '2026-09'
 // Ancorado no Airbnb real: 01/06 caiu em ago (BILL) e 02/06 chegou datada
 // 10/09 — o ciclo mandava para outubro e pulava setembro inteiro.
 console.log('     -- parcela futura agendada pelo banco --');
-const futuro = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+// Dia 10 do mês que vem: a data tem que ser a do vencimento (ver o caso de
+// dez/2026 mais abaixo, em que o banco passou a datar no fim do mês).
+const futuro = (() => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 2); d.setUTCDate(10); return d.toISOString().slice(0, 10); })();
 const mesFuturo = futuro.slice(0, 7);
 r = dm({ date: futuro + 'T00:00:00Z', creditCardMetadata: { totalInstallments: 6, installmentNumber: 2 } }, {}, 3, 10);
 eq('data no futuro → mês da própria data', r.mes, mesFuturo);
@@ -213,6 +215,34 @@ eq('parcela futura acima do piso não é tocada', r.mes, '2027-01');
   } finally { DateSb.now = real; }
   ok('  (a data no futuro a fazia AGENDADA antes do piso)', true);
   eq('SHOPEE 02/02 datada 30/11 → dezembro', r.mes, '2026-12');
+}
+
+// Dez/2026: o Itaú passou a datar as parcelas de compras novas no ÚLTIMO DIA
+// do mês anterior à fatura. SHEIN 6x de 12/11: a 01/06 caiu em dezembro (BILL),
+// e as seguintes chegaram datadas 31/12, 31/01 e 28/02. Lidas como vencimento,
+// a 02/06 e a 03/06 caíam as duas em janeiro. As de compras antigas (Airbnb de
+// julho) seguem datadas no vencimento, 11/01, e continuam AGENDADA.
+console.log('     -- parcela datada no fim do mês (dez/2026) --');
+{
+  const DateSb = vm.runInContext('Date', sandbox);
+  const real = DateSb.now;
+  DateSb.now = () => new Date('2026-12-18T12:00:00Z').getTime();
+  const p = (data, n) => dm({ date: data + 'T00:00:00Z', status: 'PENDING',
+    creditCardMetadata: { totalInstallments: 6, installmentNumber: n } }, {}, 3, 10, '2026-12');
+  let a, b, c, d;
+  try {
+    a = p('2026-12-31', 2); b = p('2027-01-31', 3); c = p('2027-02-28', 4);
+    d = p('2027-01-11', 6);
+  } finally { DateSb.now = real; }
+  eq('02/06 datada 31/12 → janeiro', a.mes, '2027-01');
+  eq('03/06 datada 31/01 → fevereiro (não janeiro de novo)', b.mes, '2027-02');
+  eq('04/06 datada 28/02 → março', c.mes, '2027-03');
+  ok('  e vêm pelo CICLO', [a, b, c].every(x => x.origem === 'CICLO'), JSON.stringify([a, b, c]));
+  eq('parcela antiga datada no vencimento (11/01) → janeiro', d.mes, '2027-01');
+  ok('  e continua AGENDADA', d.origem === 'AGENDADA', JSON.stringify(d));
+  eq('vencimento empurrado pelo fim de semana (13/10) ainda é vencimento', sandbox._dataDeVencimento(new Date('2026-10-13T00:00:00Z'), 10), true);
+  eq('dia 31 não é vencimento do dia 10', sandbox._dataDeVencimento(new Date('2026-12-31T00:00:00Z'), 10), false);
+  eq('sem vencimento conhecido, vale a data', sandbox._dataDeVencimento(new Date('2026-12-31T00:00:00Z'), null), true);
 }
 
 // ── 5c. Natureza da transação ───────────────────────────────────────────────

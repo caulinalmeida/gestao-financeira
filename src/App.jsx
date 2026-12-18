@@ -1161,10 +1161,30 @@ function totalFatura(linhas){
  * agrupamento. Duas compras iguais no mesmo comerciante, mesmo número de
  * parcelas e mesmo valor são indistinguíveis — e tratá-las como uma só seria
  * errado, então o número da parcela é que decide (ver projetarParcelas).
+ *
+ * Com a DATA DA COMPRA, ela entra no lugar do valor. O arredondamento não
+ * bastava: o Pluggy não manda `valor_total` do Itaú, e a primeira parcela
+ * carrega os centavos — SHEIN 6x de 12/11/2026 veio 213,63 + 213,58 × 5, que
+ * dá 1.282 e 1.281 em reais inteiros. Eram duas "compras", e a projeção da
+ * primeira repetia por cima as parcelas da segunda (R$ 213 a mais por mês).
+ * A data da compra é a mesma em todas as parcelas e não tem centavo. Duas
+ * compras na mesma loja e no mesmo dia continuam separadas pelo valor da
+ * parcela, com tolerância de centavos (ver `mesmaCompra`).
  */
 function chaveCompra(t){
+  if(t.dataCompra) return `${t.accountId}|${normalize(t.nome)}|${t.parcelaTotal}|${t.dataCompra}`;
   const total=t.valorTotal||(t.valor*t.parcelaTotal);
   return `${t.accountId}|${normalize(t.nome)}|${t.parcelaTotal}|${Math.round(total)}`;
+}
+
+/**
+ * A parcela é desta compra? Mesmo valor, com folga de um centavo por parcela:
+ * é o máximo que a primeira parcela carrega a mais (213,63 contra 213,58 numa
+ * compra de 6x). Duas compras diferentes na mesma loja e no mesmo dia quase
+ * nunca ficam a centavos uma da outra.
+ */
+function mesmaCompra(c,t){
+  return Math.abs(c.valorRef-t.valor)<=0.01*t.parcelaTotal+0.005;
 }
 
 /**
@@ -1197,15 +1217,18 @@ function projetarParcelas(transacoes,ajustes,dict,cartoes,mesBase,horizonte){
     const mes=ov?.mesRefOverride||t.mesRef;
     if(!mes) return;
 
-    const k=chaveCompra(t);
-    let c=compras.get(k);
+    const base=chaveCompra(t);
+    // Mesma chave pode ser mais de uma compra (mesma loja, mesmo dia, valores
+    // diferentes): o valor da parcela decide entre elas.
+    let n=1,k=base,c=compras.get(k);
+    while(c&&!mesmaCompra(c,t)){ n++; k=`${base}#${n}`; c=compras.get(k); }
     if(!c){
       const hit=ov?.dono?null:matchDict(t.nome,dictDeDono(dict));
       c={chave:k,nome:t.nome,accountId:t.accountId,
         cartao:nomeCartao(t.accountId,cartoes,ajustes),
         dono:ov?.dono??hit?.dono??"",
         obs:ov?.obs??hit?.obs??"",
-        parcelaTotal:t.parcelaTotal,valorTotal:t.valorTotal||0,
+        parcelaTotal:t.parcelaTotal,valorTotal:t.valorTotal||0,valorRef:t.valor,
         conhecidas:new Map()};
       compras.set(k,c);
     }
