@@ -231,8 +231,151 @@ function faturaToRow(mes,r,origem){return[mes,r.data||"",r.nome,r.parcela||"",St
 // aceitando "dd/mm" digitado à mão: parseDataFlex devolve intacto o que não
 // reconhece.
 function rowToFatura(row){return{id:uid(),data:parseDataFlex(row[1]),nome:row[2]||"",parcela:row[3]||"",valor:parseBRL(row[4]),dono:row[5]||"",tipo:row[6]||"DESPESA",parcelas:row[7]||"VARIÁVEL",obs:row[8]||"",cartao:row[9]||"",isNew:false};}
-function dictToRow(d){return[d.key,d.dono,d.parcelas,d.obs||""];}
-function rowToDict(row){return{key:row[0]||"",dono:row[1]||"Caulin",parcelas:row[2]||"VARIÁVEL",obs:row[3]||""};}
+// Coluna E `Categoria` entrou depois (épico Metas e Reserva). Linha antiga não
+// tem a coluna e continua valendo. Entrada SÓ de categoria (dono vazio) é
+// legítima: ensina a categoria sem impor dono a ninguém — por isso o dono só
+// cai no padrão "Caulin" quando a linha também não tem categoria (legado).
+function dictToRow(d){return[d.key,d.dono||"",d.parcelas,d.obs||"",d.categoria||""];}
+function rowToDict(row){
+  const categoria=String(row[4]||"").trim();
+  return{key:row[0]||"",dono:row[1]||(categoria?"":"Caulin"),parcelas:row[2]||"VARIÁVEL",obs:row[3]||"",categoria};
+}
+/** Só as entradas que decidem dono. Entrada só de categoria não pode virar dono "". */
+function dictDeDono(dict){return(dict||[]).filter(d=>d.dono);}
+
+// ── Categorias (épico Metas e Reserva, H1) ───────────────────────────────────
+// Cada categoria pertence a um grupo FIXO: necessidade, desejo ou investimento.
+// O `Tipo` da conta não decide o grupo — DESPESA FIXA só quer dizer que o valor
+// se repete. O envelope do C6 e as assinaturas são fixos e são desejo; o
+// mercado varia e é necessidade. O grupo sai sempre da categoria.
+const CATEGORIAS={
+  "Moradia":"NEC","Contas da casa":"NEC","Mercado":"NEC","Combustível":"NEC",
+  "Carro":"NEC","Transporte":"NEC","Saúde":"NEC","Família":"NEC",
+  "Comer fora":"DES","Compras":"DES","Assinaturas":"DES","Viagem e lazer":"DES",
+  "Cuidados pessoais":"DES","Dia a dia (C6)":"DES","Tarifas e juros":"DES",
+  "Investimento":"INV",
+};
+const GRUPOS={NEC:"Necessidades",DES:"Desejos",INV:"Investimento"};
+
+/**
+ * Regra padrão → categoria. A PRIMEIRA que casa vence, então a ordem importa:
+ * "PAO DE ACUCAR" (Mercado) antes de "PAO DE" (padaria), "AMAZON PRIME"
+ * (Assinaturas) antes de "AMAZON" (Compras), "ESTACIONAMENTO MENSAL" (Moradia)
+ * antes de "ESTACIONAMENTO" (Carro).
+ *
+ * Os padrões são regex sobre o texto JÁ normalizado (maiúsculo, sem acento,
+ * pontuação vira espaço). O Pluggy cola a cidade no nome ("BERGAMINSAO PAULO"),
+ * então a maioria é trecho solto; `\b` só onde o trecho é curto o bastante para
+ * casar dentro de outra palavra (GAS em GASOLINA, RAIA em PRAIA).
+ *
+ * Nada de valor aqui: o repositório é público. Só padrões de estabelecimento.
+ */
+function regrasCategoria(){
+  return[
+    ["Investimento",["CAIXINHA","COFRINHO","\\bAPORTE\\b","\\bCDB\\b","TESOURO","POUPANCA"]],
+    ["Moradia",["ALUGUEL","CONDOMINIO","\\bIPTU\\b","\\bVAGA\\b","ESTACIONAMENTO MENSAL",
+      "(FINANCIAMENTO|PARCELA) (CAIXA|APTO|APARTAMENTO|IMOVEL|CASA)"]],
+    // VIVO, CLARO e ENEL sem \b no fim: o Pluggy entrega "CONTA VIVOSAO PAULO".
+    ["Contas da casa",["\\bLUZ\\b","\\bENEL","\\bAGUA\\b","SABESP","COMGAS","\\bGAS\\b","\\bDE GAS",
+      "\\bINTERNET\\b","\\bVIVO","\\bCLARO","\\bNET\\b","\\bTIM\\b","OI FIBRA"]],
+    ["Saúde",["DROGA","\\bRAIA","FARMA","OTICA","HOSPITAL","LABORAT","CLINICA","ODONTO","UNIMED",
+      "DENTIST","PSICOLOG","REMEDIO"]],
+    ["Mercado",["SUPERMERCADO","BERGAMIN","\\bASSAI","ATACAD","HIPER","CARREFOUR","PAO DE ACUCAR",
+      "HORTIFRUTI","SACOLAO","MUFFATO","OXXO","MERCADINHO","ACOUGUE","\\bMERCADO$"]],
+    ["Combustível",["\\bPOSTO","AUTOPOSTO","COMBUSTIV","GASOLINA","ETANOL","SHELL","IPIRANGA",
+      "PETROBRAS","REDE PAPA"]],
+    ["Carro",["SEGURADORA","SEGURO (AUTO|CARRO)","TAG ?ITAU","SEM PARAR","CONECTCAR","VELOE","PEDAGIO",
+      "ESTACIONAMENTO","ESTAPAR","ZONA AZUL","LAVA ?RAPIDO","LAVAGEM","AUTO ?PECAS","\\bPNEU",
+      "MECANICA","DETRAN","\\bIPVA\\b","LICENCIAMENTO","\\bCARRO\\b"]],
+    ["Família",["GORETTI","\\bESCOLA","CRECHE","MENSALIDADE ESCOLAR","\\bCAUA\\b","PENSAO"]],
+    ["Comer fora",["99FOOD","IFOOD","UBER EATS","RESTAURANTE","LANCHONETE","LANCHE","PADARIA",
+      "\\bPAO DE","PIZZ","BURGER","BURGUER","FILIALBK","ARCOS DOURADOS","MCDONALD","MADERO",
+      "OUTBACK","GRILETTO","OFNER","ACAI","SUBWAY","STARBUCKS","\\bCAFE","CHURRASCARIA",
+      "TEMAKERIA","SUSHI","\\bBAR\\b","CERVEJ","CHOPP","TRADICAO","INOVAMACHINES","CORIFEU",
+      "COMERCIO DE ALIM","COMERCIO DE BEBI","DOCERIA","SORVET","CACAU SHOW","STARCHICKEN",
+      "PICANHA","GASTRO"]],
+    ["Transporte",["\\bUBER\\b","99APP","99 APP","99 TAXI","\\bMETRO\\b","SPTRANS","BILHETE UNICO",
+      "\\bCPTM\\b"]],
+    ["Assinaturas",["SPOTIFY","YOUTUBE","NETFLIX","DISNEY","AMAZONPRIME","AMAZON PRIME","PRIME VIDEO",
+      "\\bCLAUDE\\b","ANTHROPIC","OPENAI","CHATGPT","WELLHUB","GYMPASS","\\bHBO","GLOBOPLAY",
+      "DEEZER","APPLE COM","ICLOUD","GOOGLE ONE","PARAMOUNT","CRUNCHYROLL","XBOX",
+      "PLAYSTATION NETWORK","SMARTFIT","ACADEMIA"]],
+    ["Viagem e lazer",["AIRBNB","BOOKING","HOTEL","POUSADA","DECOLAR","\\bLATAM\\b","\\bGOL\\b",
+      "\\bAZUL\\b","MILHAS","CINEMA","CINEMARK","INGRESSO","PLAYLAND","PARQUE","TEATRO","SYMPLA",
+      "\\bMUSEU","BOLICHE","VIAGEM"]],
+    ["Cuidados pessoais",["BARBEARIA","BARBEIRO","\\bSALAO\\b","CABELEIREIR","MANICURE","PERFUMARIA",
+      "BOTICARIO","NATURA","SEPHORA","\\bCORTE\\b"]],
+    ["Tarifas e juros",["\\bLIS\\b","JUROS","TARIFA","ANUIDADE","ENCARGO","\\bMULTA\\b",
+      "CHEQUE ESPECIAL","ROTATIVO","\\bIOF\\b"]],
+    ["Dia a dia (C6)",["CARTAO C6","\\bC6\\b","ENVELOPE","DIA A DIA"]],
+    ["Compras",["MERCADOLIVRE","MERCADO LIVRE","SHOPEE","SHEIN","AMAZON","ALIEXPRESS","ALIPAY",
+      "MAGALU","MAGAZINE","SODIMAC","LEROY","TELHA NORTE","UTILIDADES","TINTAS","SAMSUNG","KABUM",
+      "CASAS BAHIA","RENNER","RIACHUELO","DECATHLON","CENTAURO","\\bLOJAS?\\b","PLAYSTATION",
+      "\\bPLAY ?5\\b","NOTEBOOK","SHOPPING","\\bSHOP\\b","PAPELARIA","FANTASIA","PRESENTE",
+      "MOVEIS","\\bJBL\\b","\\bGTA\\b","CHURRASQUEIRA","ANTECIPA PARCELAS"]],
+  ];
+}
+
+/** Categoria só pelas regras. As regexes compilam uma vez (cache na função). */
+function categoriaPorRegra(texto){
+  const n=normalize(texto);
+  if(!n) return "";
+  if(!categoriaPorRegra._re){
+    categoriaPorRegra._re=regrasCategoria().map(([cat,ps])=>[cat,ps.map(p=>new RegExp(p))]);
+  }
+  for(const[cat,res] of categoriaPorRegra._re){
+    if(res.some(re=>re.test(n))) return cat;
+  }
+  return "";
+}
+
+/**
+ * A categoria de um gasto, nesta precedência:
+ *   1. o dicionário (entrada com coluna Categoria) — a correção do usuário vence;
+ *   2. a regra, pela descrição;
+ *   3. a regra, pelo texto extra (a obs que o usuário escreveu: "Gasolina",
+ *      "Mercado"), só quando a descrição não disse nada.
+ * Categoria que não existe em CATEGORIAS (digitada errado na planilha) é
+ * ignorada, para não criar um balde fantasma fora dos três grupos.
+ */
+function categoriaDe(texto,dict,extra){
+  const comCat=(dict||[]).filter(d=>d.categoria&&CATEGORIAS[d.categoria]);
+  const hit=matchDict(texto,comCat);
+  if(hit) return{categoria:hit.categoria,fonte:"dicionario"};
+  const r=categoriaPorRegra(texto);
+  if(r) return{categoria:r,fonte:"regra"};
+  const o=extra?categoriaPorRegra(extra):"";
+  if(o) return{categoria:o,fonte:"obs"};
+  return{categoria:"",fonte:""};
+}
+
+/**
+ * Quanto do mês tem categoria, POR VALOR (é o valor que pesa na divisão
+ * 40/30/30, não a contagem de linhas).
+ *
+ * `linhas`: [{texto, extra, valor, categoria?}] já na parte da pessoa.
+ * `categoria` preenchida força (investimento lançado na aba Investimentos é
+ * investimento, diga o texto o que disser). Estorno conta pelo módulo.
+ */
+function coberturaCategorias(linhas,dict){
+  let total=0,comCategoria=0;
+  const sem={};
+  (linhas||[]).forEach(l=>{
+    const v=Math.abs(Number(l.valor)||0);
+    if(!v) return;
+    total+=v;
+    const c=l.categoria||categoriaDe(l.texto,dict,l.extra).categoria;
+    if(c){ comCategoria+=v; return; }
+    const k=String(l.texto||"").trim()||"(sem descrição)";
+    if(!sem[k]) sem[k]={texto:k,valor:0,n:0};
+    sem[k].valor+=v; sem[k].n++;
+  });
+  return{
+    total,comCategoria,
+    pct:total?comCategoria/total:1,
+    semCategoria:Object.values(sem).sort((a,b)=>b.valor-a.valor),
+  };
+}
 
 // ── Open Finance ──────────────────────────────────────────────────────────────
 // Abas OF_* são escritas SÓ pelo Apps Script; o app apenas lê. As decisões do
@@ -420,7 +563,7 @@ function mergeFatura(transacoes,ajustes,dict,cartoes,opts){
     })
     .map(t=>{
       const ov=ajustes[chaveAjuste("TX",t.id)]||porFingerprint[t.fingerprint];
-      const hit=ov?.dono?null:matchDict(t.nome,dict);
+      const hit=ov?.dono?null:matchDict(t.nome,dictDeDono(dict));
       return{
         ...t,
         cartao:nomeCartao(t.accountId,cartoes,ajustes),
@@ -499,7 +642,7 @@ function projetarParcelas(transacoes,ajustes,dict,cartoes,mesBase,horizonte){
     const k=chaveCompra(t);
     let c=compras.get(k);
     if(!c){
-      const hit=ov?.dono?null:matchDict(t.nome,dict);
+      const hit=ov?.dono?null:matchDict(t.nome,dictDeDono(dict));
       c={chave:k,nome:t.nome,accountId:t.accountId,
         cartao:nomeCartao(t.accountId,cartoes,ajustes),
         dono:ov?.dono??hit?.dono??"",
@@ -1693,16 +1836,89 @@ function PainelParcelas({proj,mesRef,isMobile,onVerMes}){
  * Junta as duas coisas que você configura uma vez e quase não mexe: o
  * dicionário de categorização e o cadastro de pessoas.
  */
-const COLS_DICT=["Padrão","Dono","Classificação","Obs","Usos",""];
+const COLS_DICT=["Padrão","Dono","Classificação","Categoria","Obs","Usos",""];
 
-function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile}){
+/**
+ * Select de categoria, agrupado por necessidade / desejo / investimento.
+ * `vazio` é o rótulo da opção sem categoria (no dicionário, "regra" = deixar a
+ * regra decidir; na lista de pendentes, "Categorizar…").
+ */
+function CategoriaSelect({value,onChange,vazio,style}){
+  return(
+    <select value={value||""} onChange={e=>onChange(e.target.value)} style={style}>
+      <option value="">{vazio||"—"}</option>
+      {Object.entries(GRUPOS).map(([g,rotulo])=>(
+        <optgroup key={g} label={rotulo}>
+          {Object.keys(CATEGORIAS).filter(c=>CATEGORIAS[c]===g)
+            .map(c=><option key={c} value={c}>{c}</option>)}
+        </optgroup>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * Cartão "Categorias" da Config: quanto do mês já tem categoria e, abaixo, o
+ * que falta — cada pendência se resolve ali mesmo, sem ir ao dicionário.
+ */
+function CardCategorias({cobertura,mesRef,onCategorizar,isMobile}){
+  const pct=Math.round(cobertura.pct*100);
+  const pend=cobertura.semCategoria.slice(0,15);
+  return(
+    <div style={card}>
+      <SectionLabel>Categorias · {mesLabel(mesRef)}</SectionLabel>
+      <p style={{fontSize:"var(--fs-small)",color:C.textMuted,margin:"0 0 10px",lineHeight:1.6}}>
+        Cada gasto cai numa categoria, e cada categoria em necessidade, desejo ou
+        investimento. É a base da tela Metas. Conta só a sua parte, pelo valor.
+      </p>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",
+        gap:8,flexWrap:"wrap",marginBottom:6}}>
+        <span style={{fontSize:"var(--fs-strong)",fontWeight:600,color:pct>=90?C.green600:C.amber600,
+          fontVariantNumeric:"tabular-nums"}}>{pct}% categorizado</span>
+        <span style={{fontSize:"var(--fs-meta)",color:C.textMuted,fontVariantNumeric:"tabular-nums"}}>
+          {fmtBRL(cobertura.comCategoria)} de {fmtBRL(cobertura.total)}
+        </span>
+      </div>
+      <ProgressBar pct={pct} color={pct>=90?C.green600:C.amber600}/>
+      {pend.length===0
+        ?<div style={{marginTop:12}}><EmptyState icon="🏷️">Tudo categorizado neste mês.</EmptyState></div>
+        :<div style={{marginTop:12}}>
+          <p style={{fontSize:"var(--fs-meta)",color:C.textMuted,margin:"0 0 6px"}}>
+            Sem categoria{cobertura.semCategoria.length>pend.length?` (os ${pend.length} maiores)`:""}:
+          </p>
+          {pend.map(s=>(
+            <div key={s.texto} style={{display:"flex",alignItems:"center",gap:10,flexWrap:isMobile?"wrap":"nowrap",
+              padding:"8px 0",borderTop:`1px solid ${C.borderSoft}`}}>
+              {/* minWidth:0 deixa o texto encolher: sem ele o flex item tem piso
+                  de min-content e a descrição longa empurra a linha para fora. */}
+              <div style={{flex:"1 1 200px",minWidth:0}}>
+                <div style={{fontSize:"var(--fs-body)",color:C.text,overflow:"hidden",
+                  textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={s.texto}>{s.texto}</div>
+                <div style={{fontSize:"var(--fs-meta)",color:C.textMuted,fontVariantNumeric:"tabular-nums"}}>
+                  {fmtBRL(s.valor)}{s.n>1?` · ${s.n} lançamentos`:""}
+                </div>
+              </div>
+              <CategoriaSelect vazio="Categorizar…" onChange={c=>onCategorizar(s.texto,c)}
+                style={isMobile?{...selM,flex:"1 1 100%"}:{...sel,width:"auto",minWidth:170}}/>
+            </div>
+          ))}
+          <p style={{fontSize:"var(--fs-meta)",color:C.textMuted,marginTop:8,lineHeight:1.5}}>
+            Escolher aqui ensina o dicionário só a categoria: o dono de cada
+            lançamento continua como está.
+          </p>
+        </div>}
+    </div>
+  );
+}
+
+function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertura,mesRef,onCategorizar}){
   const [nova,setNova]=useState("");
   const [filtroDict,setFiltroDict]=useState("");
   const [sort,toggleSort,definirSort]=useSort();
   // "Usos" depende de usoDoDict, então o mapa se monta aqui e não no módulo.
   const acessoresDict={
     "Padrão":d=>d.key,"Dono":d=>d.dono,"Classificação":d=>d.parcelas,
-    "Obs":d=>d.obs,"Usos":d=>usoDoDict[d.key]||0,
+    "Categoria":d=>d.categoria,"Obs":d=>d.obs,"Usos":d=>usoDoDict[d.key]||0,
   };
 
   const addPessoa=()=>{
@@ -1720,6 +1936,9 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile}){
 
   return(
     <div>
+      {cobertura&&<CardCategorias cobertura={cobertura} mesRef={mesRef}
+        onCategorizar={onCategorizar} isMobile={isMobile}/>}
+
       <div style={card}>
         <SectionLabel>Pessoas</SectionLabel>
         <p style={{fontSize:"var(--fs-small)",color:C.textMuted,margin:"0 0 12px",lineHeight:1.6}}>
@@ -1790,6 +2009,10 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile}){
                         <select value={d.parcelas} onChange={e=>upd("parcelas",e.target.value)}
                           style={selM}>{PARC_OPTS.map(o=><option key={o}>{o}</option>)}</select>
                       </CampoCard>
+                      <CampoCard label="Categoria">
+                        <CategoriaSelect value={d.categoria} vazio="(regra)"
+                          onChange={v=>upd("categoria",v)} style={selM}/>
+                      </CampoCard>
                       <CampoCard label="Obs" largo>
                         <input value={d.obs||""} onChange={e=>upd("obs",e.target.value)} style={inpM}/>
                       </CampoCard>
@@ -1799,7 +2022,7 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile}){
               </div>
             </>
           ):<div style={{overflowX:"auto"}}>
-            <table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:520}}>
+            <table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:640}}>
               <Thead cols={COLS_DICT} sort={sort} toggle={toggleSort}/>
               <tbody>{visiveis.map((d,i)=>{
                 const idx=dict.indexOf(d);
@@ -1817,6 +2040,10 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile}){
                     <td style={td}>
                       <select value={d.parcelas} onChange={e=>upd("parcelas",e.target.value)}
                         style={{...sel,width:"100%",minWidth:96}}>{PARC_OPTS.map(o=><option key={o}>{o}</option>)}</select>
+                    </td>
+                    <td style={td}>
+                      <CategoriaSelect value={d.categoria} vazio="(regra)"
+                        onChange={v=>upd("categoria",v)} style={{...sel,width:"100%",minWidth:120}}/>
                     </td>
                     <td style={td}>
                       <input value={d.obs||""} onChange={e=>upd("obs",e.target.value)}
@@ -2108,7 +2335,7 @@ export default function App(){
           if(invRows.length) await sheetsAppend("INVESTIMENTOS!A2",invRows);
         }
         if(field==="dict"||field==="all"){
-          await sheetsClear("DICIONARIO!A2:D");
+          await sheetsClear("DICIONARIO!A2:E");
           if(dictAtual.length) await sheetsAppend("DICIONARIO!A2",dictAtual.map(dictToRow));
         }
         setSyncStatus("salvo ✓");
@@ -2236,7 +2463,7 @@ export default function App(){
   async function loadAllData(){
     setSyncStatus("carregando...");
     try{
-      const dictRows=await sheetsGet("DICIONARIO!A2:D");
+      const dictRows=await sheetsGet("DICIONARIO!A2:E");
       if(dictRows.length) setDict(dictRows.filter(r=>r[0]).map(rowToDict));
 
       const rdRows=await sheetsGet("RENDA_DESPESAS!A2:H");
@@ -2441,8 +2668,14 @@ export default function App(){
   const ignorarOF=(tx,val)=>setAjuste("TX",tx.id,{ignorada:val},tx.fingerprint);
   const learnOF=tx=>{
     const key=normalize(tx.nome).substring(0,25);
-    if(key&&!dict.find(d=>d.key===key)){
-      const nd=[...dict,{key,dono:tx.dono,parcelas:tx.parcelas,obs:tx.obs}];
+    const existente=key?dict.find(d=>d.key===key):null;
+    if(key&&!existente){
+      const nd=[...dict,{key,dono:tx.dono,parcelas:tx.parcelas,obs:tx.obs,categoria:""}];
+      setDict(nd);
+      syncAll(dadosMes,nd,"dict");
+    }else if(existente&&!existente.dono){
+      // A entrada existia só para a categoria: completa com o dono, sem perdê-la.
+      const nd=dict.map(d=>d===existente?{...d,dono:tx.dono,parcelas:tx.parcelas,obs:tx.obs}:d);
       setDict(nd);
       syncAll(dadosMes,nd,"dict");
     }
@@ -2609,6 +2842,30 @@ export default function App(){
     const hit=matchDict(t.nome,dict);
     if(hit) usoDoDict[hit.key]=(usoDoDict[hit.key]||0)+1;
   });
+
+  // Quanto do mês tem categoria (H1 do épico Metas e Reserva). Na parte do
+  // Caulin — a tela Metas é só dele — e com a MESMA base de cartão do
+  // checklist, para os números das duas telas não divergirem depois.
+  const EU=CASAL[0];
+  const linhasCategoria=[
+    ...contas.filter(r=>r.tipo!=="RENDA")
+      .map(r=>({texto:r.transacao,extra:r.obs,valor:valorDe(parseBRL(r.valor),r.dono,EU)})),
+    ...invest.map(r=>({texto:r.descricao,extra:r.obs,categoria:"Investimento",
+      valor:valorDe(parseBRL(r.valor),r.dono,EU)})),
+    ...[...fatura,...manual].map(r=>({texto:r.nome,extra:r.obs,valor:valorDe(parseBRL(r.valor),r.dono,EU)})),
+    ...ofParaChecklist.map(t=>({texto:t.nome,extra:t.obs,valor:valorDe(t.valor,t.dono,EU)})),
+  ];
+  const cobertura=coberturaCategorias(linhasCategoria,dict);
+  // Ensinar só a categoria: entrada sem dono, que não interfere em quem paga.
+  const categorizar=(texto,categoria)=>{
+    const key=normalize(texto).substring(0,25);
+    if(!key||!categoria) return;
+    const existe=dict.some(d=>d.key===key);
+    const nd=existe
+      ?dict.map(d=>d.key===key?{...d,categoria}:d)
+      :[...dict,{key,dono:"",parcelas:"VARIÁVEL",obs:"",categoria}];
+    salvarDict(nd);
+  };
 
   const salvarDict=nd=>{setDict(nd);syncAll(dadosMes,nd,"dict");};
   const salvarPessoas=lista=>{setPessoas(lista);syncPessoas(lista);};
@@ -3076,7 +3333,8 @@ export default function App(){
         {tab===5&&(
           <PainelConfig dict={dict} onDict={salvarDict}
             pessoas={pessoas} onPessoas={salvarPessoas}
-            usoDoDict={usoDoDict} isMobile={isMobile}/>
+            usoDoDict={usoDoDict} isMobile={isMobile}
+            cobertura={cobertura} mesRef={mesRef} onCategorizar={categorizar}/>
         )}
 
         {/* CHECKLIST */}

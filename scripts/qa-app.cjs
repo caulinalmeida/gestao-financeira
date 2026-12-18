@@ -53,6 +53,10 @@ const alvos = [
   'function diaDoCartao(', 'function mesAtualKey(',
   'function faturasPendentesDoBanco(',
   'function parseDataHora(', 'function horasDesde(', 'function tempoRelativo(',
+  // Épico Metas e Reserva — H1 (categorias)
+  'function dictToRow(', 'function rowToDict(', 'function dictDeDono(',
+  'const CATEGORIAS=', 'function regrasCategoria(', 'function categoriaPorRegra(',
+  'function categoriaDe(', 'function coberturaCategorias(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -965,6 +969,111 @@ console.log('=== 17. parseDataHora / horasDesde ===');
     .filter(t => src.indexOf('text-' + t) >= 0 || src.indexOf('--fs-' + t) >= 0);
   ok('os oito degraus da escala estao todos em uso', emUso.length === 8,
      'em uso: ' + emUso.join(', '));
+}
+
+// ── 20. Categorias (épico Metas e Reserva, H1) ──────────────────────────────
+// As descrições são as do Pluggy como chegam de verdade: com a cidade colada
+// no nome ("BERGAMINSAO PAULOBRA"). É isso que decide onde dá para usar \b.
+console.log('\n=== 20. Categorias: regra, dicionário, cobertura ===');
+{
+  const cat = t => ctx.categoriaPorRegra(t);
+  const casos = [
+    ['SUPERMERCADOS BERGAMINSAO PAULOBRA', 'Mercado'],
+    ['ANDORINHA HIPERSAO PAULOBRA', 'Mercado'],
+    ['PAO DE ACUCAR 123', 'Mercado'],
+    ['RITA DE SOUSA-PAO DESAO PAULOBRA', 'Comer fora'],
+    ['99Food *ARCOS DOURADOSSao PauloBRA', 'Comer fora'],
+    ['POSTOJACANALTDASAO PAULOBRA', 'Combustível'],
+    ['AutoPostoBrazaoSAO PAULOBRA', 'Combustível'],
+    ['P T R COMERCIAL DE GASSAO PAULOBRA', 'Contas da casa'],
+    ['CONTA VIVOSAO PAULOBRA', 'Contas da casa'],
+    ['Conta de Luz', 'Contas da casa'],
+    ['AmazonPrimeBRSAO PAULOBRA', 'Assinaturas'],
+    ['AMAZON BR *Amazon BRSao PauloBRA', 'Compras'],
+    ['IOF INTERNACIONAL - ANTHROPIC* CLAUDE SUBSAN FRANCISCOUSA', 'Assinaturas'],
+    ['Pier SeguradoraSao PauloBRA', 'Carro'],
+    ['TagItau *RecargaSAO PAULOBRA', 'Carro'],
+    ['DwcEstacionamentoSAO PAULOBRA', 'Carro'],
+    ['Estacionamento mensal', 'Moradia'],
+    ['Aluguel', 'Moradia'],
+    ['Condomínio', 'Moradia'],
+    ['Ajuda de Custo Goretti', 'Família'],
+    ['RAIA DROGASIL SASAO PAULOBRA', 'Saúde'],
+    ['Cartao C6', 'Dia a dia (C6)'],
+    ['LIS', 'Tarifas e juros'],
+    ['Caixinha do Cauã', 'Investimento'],
+    ['AIRBNB * HMP3QS4Y5', 'Viagem e lazer'],
+    ['Playstation 5 (13/21)', 'Compras'],
+  ];
+  casos.forEach(([t, esp]) => eq('regra: ' + t, cat(t), esp));
+
+  // Os curtos com \b não podem casar dentro de outra palavra.
+  eq('GASOLINA não vira conta de gás', cat('GASOLINA'), 'Combustível');
+  eq('PRAIA não vira farmácia (RAIA)', cat('PRAIA GRANDE HOTEL'), 'Viagem e lazer');
+  eq('estabelecimento desconhecido fica sem categoria', cat('JIM.COM* TEAM NB'), '');
+  eq('texto vazio fica sem categoria', cat(''), '');
+
+  // Coerência da tabela: toda categoria das regras existe e toda regex compila.
+  const vmCat = {};
+  vm.createContext(vmCat);
+  vm.runInContext(extrair('const CATEGORIAS=').replace(/^const /, 'var ') + ';\n' +
+                  extrair('function regrasCategoria('), vmCat);
+  const regras = vmCat.regrasCategoria();
+  const fantasmas = regras.map(r => r[0]).filter(c => !vmCat.CATEGORIAS[c]);
+  ok('toda categoria das regras existe em CATEGORIAS', fantasmas.length === 0, fantasmas.join(', '));
+  const grupos = Object.values(vmCat.CATEGORIAS).filter(g => ['NEC', 'DES', 'INV'].indexOf(g) === -1);
+  ok('toda categoria cai em NEC, DES ou INV', grupos.length === 0, grupos.join(', '));
+  let quebradas = [];
+  regras.forEach(([c, ps]) => ps.forEach(p => { try { new RegExp(p); } catch (e) { quebradas.push(c + ': ' + p); } }));
+  ok('toda regex das regras compila', quebradas.length === 0, quebradas.join(' | '));
+
+  // Precedência: dicionário > regra pela descrição > regra pela obs.
+  const dCat = [{ key: 'BERGAMIN', dono: '', parcelas: 'VARIÁVEL', obs: '', categoria: 'Compras' }];
+  const c1 = ctx.categoriaDe('SUPERMERCADOS BERGAMINSAO PAULOBRA', dCat, '');
+  eq('o dicionário vence a regra', [c1.categoria, c1.fonte], ['Compras', 'dicionario']);
+  const c2 = ctx.categoriaDe('SUPERMERCADOS BERGAMINSAO PAULOBRA',
+    [{ key: 'BERGAMIN', dono: '', categoria: 'Categoria Inventada' }], '');
+  eq('categoria inexistente no dicionário é ignorada', [c2.categoria, c2.fonte], ['Mercado', 'regra']);
+  const c3 = ctx.categoriaDe('JIM.COM* TEAM NB', [], 'Consultoria academia');
+  eq('sem regra na descrição, a obs decide', [c3.categoria, c3.fonte], ['Assinaturas', 'obs']);
+  const c4 = ctx.categoriaDe('SUPERMERCADOS BERGAMINSAO PAULOBRA', [], 'presente');
+  eq('a descrição vence a obs', c4.categoria, 'Mercado');
+  const c5 = ctx.categoriaDe('JIM.COM* TEAM NB', [{ key: 'NETFLIX', dono: 'Caulin', categoria: '' }], '');
+  eq('entrada de dicionário sem categoria não categoriza', c5.categoria, '');
+
+  // Coluna E nova: linha antiga continua igual; linha só de categoria fica sem dono.
+  eq('linha legada (4 colunas) mantém o dono padrão',
+     ctx.rowToDict(['NETFLIX', '', 'RECORRENTE', 'x']), { key: 'NETFLIX', dono: 'Caulin', parcelas: 'RECORRENTE', obs: 'x', categoria: '' });
+  eq('linha só de categoria fica sem dono',
+     ctx.rowToDict(['BERGAMIN', '', 'VARIÁVEL', '', 'Mercado']).dono, '');
+  eq('dictToRow grava as 5 colunas',
+     ctx.dictToRow({ key: 'K', dono: 'Dividido', parcelas: 'RECORRENTE', obs: 'o', categoria: 'Mercado' }),
+     ['K', 'Dividido', 'RECORRENTE', 'o', 'Mercado']);
+  eq('ida e volta preservam a categoria',
+     ctx.rowToDict(ctx.dictToRow({ key: 'K', dono: '', parcelas: 'VARIÁVEL', obs: '', categoria: 'Saúde' })).categoria, 'Saúde');
+
+  // Entrada só de categoria NÃO pode decidir dono: a transação segue "nova".
+  const soCat = [{ key: 'LOJA XPTO', dono: '', parcelas: 'VARIÁVEL', obs: '', categoria: 'Compras' }];
+  const rm = ctx.mergeFatura([tx({})], {}, soCat, cartoes,
+    { mesRef: '2026-08', mostrarIgnoradas: false, mostrarPagamentos: false });
+  eq('entrada só de categoria não atribui dono', rm[0].dono, '');
+  eq('e a transação continua destacada como nova', rm[0].isNew, true);
+  eq('dictDeDono descarta a entrada só de categoria', ctx.dictDeDono(soCat).length, 0);
+
+  // Cobertura pelo VALOR, não pela contagem.
+  const cob = ctx.coberturaCategorias([
+    { texto: 'SUPERMERCADOS BERGAMINSAO PAULOBRA', valor: 100 },
+    { texto: 'JIM.COM* TEAM NB', valor: 50 },
+    { texto: 'JIM.COM* TEAM NB', valor: 50 },
+    { texto: 'qualquer coisa', categoria: 'Investimento', valor: 30 },
+    { texto: 'DESC ANTECIPA PARCELAS', valor: -20 },
+    { texto: 'zerado', valor: 0 },
+  ], []);
+  eq('cobertura: total pelo módulo (estorno conta)', cob.total, 250);
+  eq('cobertura: categorizado', cob.comCategoria, 150);
+  eq('cobertura: pendência agrupada por descrição', cob.semCategoria,
+     [{ texto: 'JIM.COM* TEAM NB', valor: 100, n: 2 }]);
+  eq('mês vazio conta como 100% (nada a categorizar)', ctx.coberturaCategorias([], []).pct, 1);
 }
 
 console.log('\n' + '='.repeat(52));

@@ -35,8 +35,8 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 
 | # | História | Status |
 |---|---|---|
-| H1 | Categoria em cada gasto | ⏳ em andamento |
-| H2 | Aba `METAS`: regra, tetos, fases do aporte, meta da reserva | ⬜ |
+| H1 | Categoria em cada gasto | ✅ 18/12 |
+| H2 | Aba `METAS`: regra, tetos, fases do aporte, meta da reserva | ⏳ em andamento |
 | H3 | Cálculo do mês contra o plano | ⬜ |
 | H4 | Tela Metas | ⬜ |
 | H5 | Cofrinhos entrando pelo sync | ⬜ |
@@ -100,3 +100,7 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | 18/12/2026 | Tetos, regra e metas moram na aba `METAS`, não no código | O repositório é público, e o plano muda com a mudança de casa sem precisar de deploy |
 | 18/12/2026 | CDB → caixa via `OF_AJUSTES` (`tipo = INV`) | O Itaú cria um CDB por aplicação, sem o nome do cofrinho. Reaproveitar o mecanismo do apelido de cartão evita coluna nova |
 | 18/12/2026 | Cada história é testada local e publicada só depois do OK | Pedido do Caulin: avançar uma história por vez |
+| 18/12/2026 | H1: 16 categorias, separando Moradia (aluguel, parcela, condomínio, vaga) de Contas da casa (luz, água, gás, internet) | Moradia é a linha que muda com o apartamento e merece teto próprio. As contas da casa variam com o uso |
+| 18/12/2026 | H1: a obs do usuário é o 3º critério, só quando a descrição não casa | Ela resolve o que tem nome opaco (`JIM.COM* TEAM NB` → "Consultoria academia"), sem deixar texto livre mudar o que a descrição já resolveu |
+| 18/12/2026 | H1: categorizar uma pendência na Config cria uma entrada de dicionário **só de categoria** | Ensinar a categoria não pode mexer em quem paga. Essas entradas ficam de fora da decisão de dono (`dictDeDono`) |
+| 18/12/2026 | H1: a cobertura é medida pelo valor, na parte do Caulin e com a base de cartão do checklist | É o valor que pesa na divisão do mês. A base igual à do checklist evita que as duas telas discordem |

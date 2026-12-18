@@ -219,6 +219,14 @@ Projeta as parcelas futuras a partir de `OF_TRANSACOES`, **sem armazenar nada no
 - O dicionário é compartilhado entre todos os meses (não é por mês)
 - `category`/`merchant` do Pluggy são enriquecimento de plano pago e vêm nulos — por isso o dicionário continua sendo o cérebro da categorização
 
+### Categoria de gasto (necessidade / desejo / investimento)
+- `CATEGORIAS` liga cada categoria a um grupo **fixo** (`NEC`, `DES` ou `INV`). **O `Tipo` da conta não decide o grupo**: `DESPESA FIXA` só quer dizer que o valor se repete. Envelope do C6 e assinaturas são fixos e são desejo; mercado varia e é necessidade.
+- `categoriaDe()` decide nesta ordem: **dicionário** (coluna E) → **regra** pela descrição (`regrasCategoria()`) → **regra pela obs** que o usuário escreveu. A obs só entra quando a descrição não diz nada, porque é texto livre ("presente", "aniversário da Julia").
+- **A ordem das regras importa**: vence a primeira que casa. `PAO DE ACUCAR` (Mercado) vem antes de `PAO DE` (padaria), `AMAZON PRIME` antes de `AMAZON`, `ESTACIONAMENTO MENSAL` (Moradia) antes de `ESTACIONAMENTO` (Carro).
+- **`\b` só em trecho curto.** O Pluggy cola a cidade no nome (`CONTA VIVOSAO PAULOBRA`), então `\bVIVO\b` não casa. `\b` fica para o que casaria dentro de outra palavra: `GAS` em GASOLINA, `RAIA` em PRAIA.
+- **Entrada de dicionário só de categoria** (dono vazio) é legítima. Ela ensina a categoria sem impor dono. `dictDeDono()` a tira de todo lugar que decide dono (`mergeFatura`, `projetarParcelas`), senão ela daria dono `""` e a transação deixaria de aparecer como nova. Por isso `rowToDict` só põe o dono padrão "Caulin" quando a linha também não tem categoria, que é o caso do legado.
+- A cobertura (`coberturaCategorias()`) é medida **pelo valor** e na parte do Caulin. A base do cartão é a mesma do checklist (`ofParaChecklist`). Em nov e dez/2026, só as regras cobriam ~96%.
+
 ### Meses
 - **O mês que o app abre é o da fatura QUE AINDA SE VAI PAGAR** — âncora no **vencimento**, não no fechamento. Com o Itaú (fecha 3, vence 10): dia 16/08 já passou do vencimento de agosto, então setembro; dia 04/09 ainda não venceu setembro, então setembro; dia 11/09 já foi pago, então outubro. `mesAtualKey(ofCartoes)` usa `diaDoCartao(cartoes,"vencimento")`. Ancorar no fechamento responde outra pergunta ("onde cai uma compra feita hoje") e jogava o app em outubro no dia 4 de setembro, bem na semana entre fechar e pagar — que é quando se fecha as contas.
 - **Piso de histórico**: `MES_MINIMO` em `Config.gs` (hoje `2026-08`). Nada anterior é gravado ou preservado nas abas `OF_*`. Existe porque a janela de sync alcança 210 dias para trás — sem o piso, todo sync ressuscitaria o que `limparHistorico()` acabou de apagar. O piso **não corta o futuro**: parcelas de 2027 continuam entrando, e são elas que fazem a aba Parcelas projetar.
@@ -252,7 +260,7 @@ Mes Ref | Descrição | Valor | Dono | Observações
 
 **DICIONARIO**
 ```
-Key | Dono | Parcelas | Obs
+Key | Dono | Parcelas | Obs | Categoria
 ```
 
 **OF_AJUSTES** (as decisões do usuário; só linha que ele efetivamente tocou)
