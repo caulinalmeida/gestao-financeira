@@ -81,7 +81,7 @@ O app faz `clear + append` total do que é dele; o Apps Script faz o mesmo do qu
 | Aba | Escritor |
 |---|---|
 | `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS` | **o app** |
-| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG` | **o Apps Script** |
+| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV` | **o Apps Script** |
 
 Exceção controlada e única: a chave `pedido_sync` em `OF_STATUS` é escrita pelo app (botão "Atualizar agora") e lida/limpa pelo Apps Script.
 
@@ -290,7 +290,24 @@ account_id | item_id | nome | ultimos_digitos | limite | fechamento | vencimento
 account_id | mes_ref | vencimento | fechamento | total_banco | atualizado_em
 ```
 
-**OF_STATUS** — chave/valor: `ultimo_sync`, `ultimo_erro`, `item_<id>_status`, `pedido_sync`, `pluggy_atualizado_em`, `item_<id>_pluggy_em`
+**OF_STATUS** — chave/valor: `ultimo_sync`, `ultimo_erro`, `item_<id>_status`, `pedido_sync`, `pluggy_atualizado_em`, `item_<id>_pluggy_em`, `invest_sync`, `invest_resumo`, `invest_erro`
+
+**OF_INVESTIMENTOS** (a foto de agora, um CDB por linha, reescrita inteira a cada sync)
+```
+investment_id | item_id | nome | tipo | subtipo | saldo | aplicado | taxa | indexador |
+data_compra | vencimento | status | data_saldo | movimentos_lidos_em | atualizado_em
+```
+
+**OF_INVEST_HIST** (a última foto de cada **mês do calendário**, por CDB)
+```
+mes | investment_id | saldo | aplicado | status | data_saldo | atualizado_em
+```
+
+**OF_INVEST_MOV** (aplicações e resgates, fundidos por `mov_id`)
+```
+mov_id | investment_id | data | tipo | valor | valor_liquido | ir | iof | atualizado_em
+```
+`tipo` é `APLICACAO` ou `RESGATE`, vindo do `movementType` do Pluggy (CREDIT entra, DEBIT sai).
 
 **PESSOAS** (terceiros que usam o cartão) — uma coluna: `nome`
 
@@ -326,6 +343,26 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
   Função com parâmetro desestruturado (`f({a,b}){`) é cortada no meio, e o QA quebra com
   `Unexpected end of input`. Desestruture dentro do corpo.
 
+### A reserva: cofrinhos e caixas (E1-H5/H6)
+- **Os cofrinhos do Itaú chegam pelo `/investments` como CDBs: um CDB por aplicação, todos com o nome
+  `CDB - ITAU UNIBANCO S.A.`.** O nome do cofrinho não vem. Qual CDB é de qual **caixa** é decisão do
+  usuário: `OF_AJUSTES` com `tipo = INV`, `ref_id = investment_id` e o nome da caixa em `apelido`, o
+  mesmo mecanismo do apelido de cartão. Edita-se em Cadastros › Caixas. Nenhuma caixa existe no código.
+- **O resgate total zera o CDB e marca `TOTAL_WITHDRAWAL`, mas o Pluggy continua listando.** A lista
+  só cresce. Por isso os movimentos de um CDB resgatado são lidos **uma vez** depois do resgate
+  (`_precisaLerMov`, com a marca `movimentos_lidos_em` na própria foto), e o ativo, sempre.
+- **O `/investments` só sabe o saldo de hoje.** A evolução existe porque o sync fotografa: cada sync
+  substitui a linha do CDB no mês corrente do `OF_INVEST_HIST`, e a última foto do mês fica. O mês é o
+  do **calendário** ("saldo no fim de dezembro"), não o da fatura.
+- **A meta de uma caixa é a `META` cuja chave é o nome dela** (`metaDaCaixa`, sem caixa nem acento):
+  `RESERVA` vale para a caixa "Reserva". Caixa nova com meta é linha nova na aba `METAS`.
+- **O aporte do mês** é o que entrou nos cofrinhos no período do mês do app (`periodoDoMes`: do dia
+  seguinte ao vencimento anterior até o vencimento, a mesma âncora do `mesAtualKey`). **O líquido decide
+  se saiu**: em dez/2026 uma aplicação foi resgatada dois dias depois, e a reserva não cresceu.
+- **Uma falha nos investimentos não derruba a fatura.** `sincronizar()` grava a fatura primeiro e chama
+  `sincronizarInvestimentos()` num `try` próprio; o erro vai para `invest_erro` no `OF_STATUS` e vira
+  pendência na tela Mês.
+
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms
 - Ambos fazem **clear + append completo** das abas relevantes — apagam tudo e reescrevem do zero, iterando por todos os meses em memória. Intencional pela simplicidade; pode ficar lento com muito histórico (ok até uns 2-3 anos, considerar otimizar depois)
@@ -340,6 +377,8 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 | `atualizarDoBancoESincronizar()` | Força o Pluggy a ir ao banco e depois sincroniza |
 | `investigarParcelas()` | Agrupa as compras parceladas e diagnostica projeção errada |
 | `diagnosticoOpenFinance()` | Fotografia dos três saltos + campos crus do item |
+| `sincronizarInvestimentosAgora()` | Só os cofrinhos (as três abas `OF_INVEST*`), sem mexer na fatura |
+| `testarInvestimentos()` | Os campos crus do `/investments` e dos movimentos, só leitura |
 | `historicoSync()` | A que horas o Pluggy visita o banco, pelos dados de `OF_SYNC_LOG` |
 | `investigarFaturaSumida()` | Separa lacuna do Pluggy × mês errado × perda na escrita, transação a transação |
 | `conferirPaginacao()` | Página a página do `/v2/transactions`, contra o total declarado pela API |
@@ -493,10 +532,10 @@ Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa e
 
 ## Épico em andamento
 
-**E2: Análise 360 de UX**, em [`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md): as sete fatias (F1 a F7)
-foram construídas e commitadas localmente em 18/12/2026, com autonomia dada pelo Caulin; **deploy, push
-e `clasp push` só depois de ele validar.** A F5 é a H4 do **E1: Metas e Reserva**
-([`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md)), que segue para a H5 e a H6 (cofrinhos).
+**E1: Metas e Reserva**, em [`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md): H5 (cofrinhos pelo
+sync) e H6 (caixas e progresso da reserva) construídas e commitadas localmente em 18/12/2026, com
+autonomia dada pelo Caulin. **Deploy, push e `clasp push` só depois de ele validar.** O **E2: Análise 360
+de UX** ([`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md)) já está publicado e espera a validação dele.
 
 ## Ideias para evoluir (backlog)
 
@@ -506,6 +545,9 @@ e `clasp push` só depois de ele validar.** A F5 é a H4 do **E1: Metas e Reserv
 - Total de gastos com tag "Férias/" separado
 - Adicionar a Luanna como segunda usuária de teste no Google Cloud
 - Conectar cartões de outros bancos no Meu Pluggy (hoje só Itaú)
+- Plano: comparar o investimento lançado à mão com o que de fato entrou nos cofrinhos (`OF_INVEST_MOV`), e sugerir o lançamento quando faltar
+- Meta por caixa no Cadastros › Plano: hoje o editor oferece só a chave `RESERVA`, mas `metaDaCaixa` já aceita qualquer nome de caixa
+- Cripto (fora do E1): o histórico de preço médio
 
 ## Como rodar localmente
 

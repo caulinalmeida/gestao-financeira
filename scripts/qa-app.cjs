@@ -71,6 +71,10 @@ const alvos = [
   'function mesAnterior(', 'function vigenciasDe(', 'function gravarVigencia(',
   'function encerradosDe(', 'function parcelasDaPessoa(',
   'function unirLancamentos(', 'function ehRevisao(', 'function contaNoTotal(', 'function filtrarLancamentos(',
+  // E1-H6 (caixas e reserva)
+  'function rowToInvest(', 'function rowToInvestHist(', 'function rowToInvestMov(',
+  'function caixaDoInvest(', 'function investAtivo(', 'function metaDaCaixa(', 'function caixasDe(',
+  'function evolucaoCaixas(', 'function periodoDoMes(', 'function movimentosDoPeriodo(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -1528,6 +1532,80 @@ console.log('\n=== 28. Cadastros: vigências do plano ===');
   const corrigida = ctx.gravarVigencia(metas, { tipo: 'REGRA', chave: 'NEC', valor: 45, mesInicio: '2027-04', obs: '' }, 'y');
   eq('mesmo item no mesmo mês corrige em vez de duplicar', [corrigida.length, corrigida[1].valor, corrigida[1].obs], [4, 45, 'mudança']);
   eq('não mexe na lista original', metas[1].valor, 40);
+}
+
+// ── 29. Caixas e reserva (épico Metas e Reserva, H6) ─────────────────────────
+// Valores FICTÍCIOS: o repositório é público.
+console.log('\n=== 29. Caixas, evolução e aporte do mês ===');
+{
+  const inv = [
+    ctx.rowToInvest(['a', 'item', 'CDB - ITAU', 'FIXED_INCOME', 'CDB', '10.050,00', '10.000,00', '100', 'CDI', '2026-11-10', '2031-11-10', 'ACTIVE', '2026-12-18']),
+    ctx.rowToInvest(['b', 'item', 'CDB - ITAU', 'FIXED_INCOME', 'CDB', '200,00', '199,00', '100', 'CDI', '2026-12-15', '2031-12-15', 'ACTIVE', '2026-12-18']),
+    ctx.rowToInvest(['c', 'item', 'CDB - ITAU', 'FIXED_INCOME', 'CDB', '300,00', '300,00', '100', 'CDI', '2026-12-01', '2031-12-01', 'ACTIVE', '2026-12-18']),
+    ctx.rowToInvest(['d', 'item', 'CDB - ITAU', 'FIXED_INCOME', 'CDB', '0,00', '0,00', '100', 'CDI', '2026-10-01', '2031-10-01', 'TOTAL_WITHDRAWAL', '2026-12-18']),
+    ctx.rowToInvest(['e', 'item', 'CDB - ITAU', 'FIXED_INCOME', 'CDB', '80,00', '80,00', '', '', '01/12/2026', '', 'ACTIVE', '']),
+  ];
+  eq('leitura: saldo pt-BR', inv[0].saldo, 10050);
+  eq('leitura: status em maiúscula e datas', [inv[0].status, inv[0].dataCompra], ['ACTIVE', '2026-11-10']);
+  eq('leitura: taxa vazia vira null; data BR vira ISO', [inv[4].taxa, inv[4].dataCompra], [null, '2026-12-01']);
+  eq('resgatado não é ativo', ctx.investAtivo(inv[3]), false);
+
+  const aj = {
+    'INV:a': { tipo: 'INV', refId: 'a', apelido: 'Reserva' },
+    'INV:b': { tipo: 'INV', refId: 'b', apelido: ' reserva ' },   // escrita de outro jeito
+    'INV:c': { tipo: 'INV', refId: 'c', apelido: 'Viagem' },
+    'INV:d': { tipo: 'INV', refId: 'd', apelido: 'Reserva' },     // resgatado: some
+    'CARTAO:a': { tipo: 'CARTAO', refId: 'a', apelido: 'Black' },  // mesmo id, outro tipo
+  };
+  eq('caixa vem do ajuste INV, sem espaço', ctx.caixaDoInvest('b', aj), 'reserva');
+  eq('sem ajuste, sem caixa', ctx.caixaDoInvest('e', aj), '');
+  eq('ajuste de cartão com o mesmo id não vira caixa', ctx.caixaDoInvest('x', { 'CARTAO:x': { apelido: 'Black' } }), '');
+  eq('meta casa pelo nome, sem caixa nem acento', ctx.metaDaCaixa('Reserva', { RESERVA: 20000 }), 20000);
+  eq('caixa sem meta', ctx.metaDaCaixa('Viagem', { RESERVA: 20000 }), null);
+
+  const cx = ctx.caixasDe(inv, aj, { RESERVA: 20000 });
+  eq('duas caixas, a com meta primeiro', cx.caixas.map(c => c.nome), ['Reserva', 'Viagem']);
+  eq('"Reserva" e " reserva " são a mesma caixa', cx.caixas[0].cdbs.map(i => i.id), ['a', 'b']);
+  eq('saldo e aplicado da caixa', [cx.caixas[0].saldo, cx.caixas[0].aplicado], [10250, 10199]);
+  eq('rendimento = saldo − aplicado', cx.caixas[0].rendimento, 51);
+  eq('progresso e o que falta', [Math.round(cx.caixas[0].pct * 100) / 100, cx.caixas[0].falta], [51.25, 9750]);
+  eq('caixa sem meta não tem progresso', [cx.caixas[1].pct, cx.caixas[1].falta], [null, null]);
+  eq('CDB sem caixa vai à parte', cx.semCaixa.map(i => i.id), ['e']);
+  eq('totais: tudo ativo e o sem caixa', [cx.total, cx.totalSemCaixa], [10630, 80]);
+  eq('resgatados contados, não somados', cx.resgatados, 1);
+  eq('meta batida: falta zero', ctx.caixasDe(inv, aj, { RESERVA: 5000 }).caixas[0].falta, 0);
+  eq('sem investimentos', ctx.caixasDe([], aj, {}).caixas.length, 0);
+
+  const hist = [
+    ['2026-12', 'a', '10.050,00', '10.000,00'], ['2026-12', 'b', '200,00', '199,00'],
+    ['2026-12', 'e', '80,00', '80,00'], ['2026-11', 'a', '10.000,00', '10.000,00'],
+  ].map(ctx.rowToInvestHist);
+  const ev = ctx.evolucaoCaixas(hist, aj);
+  eq('evolução em ordem de mês', ev.map(m => m.mes), ['2026-11', '2026-12']);
+  eq('dezembro por caixa e sem caixa', [ev[1].caixas.RESERVA, ev[1].semCaixa, ev[1].total], [10250, 80, 10330]);
+  eq('novembro só com a Reserva', ev[0].caixas.RESERVA, 10000);
+
+  // Itaú vence dia 10: o mês 2027-01 vai de 11/12 a 10/01.
+  eq('período do mês ancorado no vencimento', ctx.periodoDoMes('2027-01', 10), { ini: '2026-12-11', fim: '2027-01-10' });
+  eq('vencimento 31 em fevereiro encosta no último dia', ctx.periodoDoMes('2027-03', 31), { ini: '2027-03-01', fim: '2027-03-31' });
+  eq('fevereiro com vencimento 30', ctx.periodoDoMes('2027-02', 30), { ini: '2027-01-31', fim: '2027-02-28' });
+  eq('sem cartão: o mês do calendário', ctx.periodoDoMes('2027-02', 0), { ini: '2027-02-01', fim: '2027-02-28' });
+
+  const mov = [
+    ['m1', 'a', '2026-12-15', 'APLICACAO', '1.000,00', '1.000,00', '0', '0'],
+    ['m2', 'c', '2026-12-30', 'APLICACAO', '300,00', '300,00', '0', '0'],
+    ['m3', 'd', '2026-12-17', 'RESGATE', '500,00', '497,00', '0,50', '2,50'],
+    ['m4', 'e', '2026-12-20', 'APLICACAO', '80,00', '80,00', '0', '0'],
+    ['m5', 'a', '2026-12-10', 'APLICACAO', '999,00', '999,00', '0', '0'],   // mês anterior (vence 10)
+    ['m6', 'a', '2027-01-05', 'OUTRO', '1,00', '1,00', '0', '0'],
+  ].map(ctx.rowToInvestMov);
+  const p = ctx.periodoDoMes('2027-01', 10);
+  const mm = ctx.movimentosDoPeriodo(mov, aj, p.ini, p.fim);
+  eq('aplicado e resgatado no período (bruto)', [mm.aplicado, mm.resgatado, mm.liquido], [1380, 500, 880]);
+  eq('por caixa', [mm.caixas.RESERVA, mm.caixas.VIAGEM], [{ aplicado: 1000, resgatado: 500 }, { aplicado: 300, resgatado: 0 }]);
+  eq('sem caixa na chave ""', mm.caixas[''], { aplicado: 80, resgatado: 0 });
+  ok('o dia do vencimento anterior fica fora; tipo desconhecido fica fora', !mm.itens.some(i => i.id === 'm5' || i.id === 'm6'));
+  eq('itens do mais recente ao mais antigo', mm.itens[0].id, 'm2');
 }
 
 console.log('\n' + '='.repeat(52));

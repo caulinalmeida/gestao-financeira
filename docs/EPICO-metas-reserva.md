@@ -40,9 +40,9 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | H2.1 | Editor de metas por fase (lado a lado) | ❌ descartada, vai para o E2 |
 | H3 | Cálculo do mês contra o plano | ✅ 18/12 |
 | H4 | Tela Metas | ✅ 18/12, construída como a tela Plano do E2 (fatia F5); falta o teste do Caulin |
-| H5 | Cofrinhos entrando pelo sync | ⬜ |
-| H6 | Caixas e progresso da reserva | ⬜ |
-| — | Encerramento: `CLAUDE.md`, backlog, memória | ⬜ |
+| H5 | Cofrinhos entrando pelo sync | 🔨 construída 18/12; falta o `clasp push` e a conferência com o app do banco |
+| H6 | Caixas e progresso da reserva | 🔨 construída 18/12; falta o teste do Caulin |
+| — | Encerramento: `CLAUDE.md`, backlog, memória | ✅ 18/12 (o épico fecha com a validação do Caulin) |
 
 ### H1: Categoria em cada gasto
 - Uma tabela de regras no código liga o padrão do estabelecimento a uma categoria, e cada categoria
@@ -99,12 +99,56 @@ o editor da H2 (linhas com tipo, chave, valor e vigência) continua valendo.
 - Uma falha nos investimentos não pode derrubar o sync da fatura.
 - **Aceite:** testes de mapeamento, e os ativos batendo com o app do banco.
 
+**Como ficou (18/12, com autonomia do Caulin):**
+- `Investimentos.gs` grava **três** abas, não duas: `OF_INVESTIMENTOS` (a foto de agora),
+  `OF_INVEST_HIST` (a última foto de cada mês do calendário) e `OF_INVEST_MOV` (aplicações e resgates,
+  com IR e IOF). A terceira entrou porque "o aporte do mês saiu?" só se responde de verdade pelo banco.
+  O lançamento manual em Investimentos diz o que se planejou, e o movimento diz o que aconteceu.
+- Os movimentos de um CDB resgatado são lidos uma vez só. Sem isso, cada sync faria uma chamada por
+  CDB morto, numa lista que só cresce.
+- `sincronizar()` grava a fatura primeiro e chama os investimentos num `try` próprio. O QA confere a
+  ordem e o `try` no próprio fonte.
+- `sincronizarInvestimentosAgora()` roda só a parte de investimentos, para testar pelo `clasp run`.
+- O QA do Apps Script (seção 12) cobre o mapeamento, a regra de reler os movimentos, a fusão por
+  `mov_id`, o histórico (a última foto vence, o resgate no meio do mês sai, o piso) e o número lido de
+  volta em pt-BR.
+- **Falta:** `clasp push` e `sincronizarInvestimentosAgora()`. O push foi barrado no modo autônomo e
+  fica para quando o Caulin voltar. Depois é conferir os ativos com o app do banco.
+
 ### H6: Caixas e progresso da reserva
 - Cada CDB é ligado a uma caixa por `OF_AJUSTES`, com `tipo = INV` e o nome da caixa em `apelido`.
   É o mesmo mecanismo do apelido de cartão.
 - CDB sem caixa aparece em âmbar, e CDB resgatado fica escondido.
 - Mostra o progresso da reserva contra a meta, a evolução mês a mês e se o aporte do mês saiu.
 - **Aceite:** testes de agrupamento, e o total da Reserva batendo com o app do banco.
+
+**Como ficou (18/12):**
+- **Cadastros › Caixas** lista as aplicações ativas: saldo, taxa, data e valor aplicado, e vencimento.
+  A caixa é um campo livre, com sugestão das que já existem. As aplicações aparecem da mais recente
+  para a mais antiga, em ordem estável. Sem caixa, ganha um ícone âmbar. As resgatadas ficam
+  escondidas, com um contador.
+- **Reserva no Futuro** mostra:
+  - a caixa principal contra a meta, com barra e quanto falta;
+  - o que entrou no mês do app, com o período escrito;
+  - as outras caixas;
+  - o valor sem caixa, em âmbar, com "Organizar";
+  - o saldo de fim de mês em barras, com a meta tracejada.
+- **Reserva na Mês:** a versão compacta, só com a caixa principal e o aporte.
+- **Pendência nova na Mês:** "n aplicações sem caixa" leva a Cadastros › Caixas. Erro do sync de
+  investimentos também vira pendência.
+- O QA do app (seção 29) cobre:
+  - a leitura das abas;
+  - a caixa pelo ajuste INV, e "Reserva" e " reserva " como a mesma caixa;
+  - a meta pelo nome;
+  - os totais;
+  - o resgatado contado e não somado;
+  - a evolução por caixa;
+  - o período ancorado no vencimento (fevereiro e dia 31 inclusos);
+  - os movimentos no período.
+- Visto no modo local com uma versão provisória das três abas no snapshot: os saldos reais do
+  diagnóstico, com ids inventados. Os totais das caixas bateram com os que o Caulin informou, a menos
+  do rendimento entre as datas (os valores estão em `docs/privado/`). Nenhuma requisição ao Google, e
+  a gravação do `OF_AJUSTES` foi barrada pelo modo local.
 
 ## Registro de decisões
 
@@ -131,6 +175,12 @@ o editor da H2 (linhas com tipo, chave, valor e vigência) continua valendo.
 | 18/12/2026 | H3: categoria com teto aparece mesmo sem gasto | "R$ 0 de 700" também é informação, e some a dúvida de "o teto está cadastrado?" |
 | 18/12/2026 | H3: o envelope do C6 é dado, não código | O Caulin lança como conta fixa com o valor dele. A regra já põe "Envelope"/"C6" em Dia a dia (desejo) |
 | 18/12/2026 | O E2 (análise 360 de UX) entra depois da H3 e antes da H4 | A H3 é só cálculo e não muda com a análise. A tela Metas e o editor de metas são exatamente o que o E2 vai redesenhar: construir antes seria refazer |
+| 18/12/2026 | H5: uma terceira aba, `OF_INVEST_MOV`, com aplicações e resgates | "O aporte saiu?" precisa do que aconteceu no banco, e não só do que foi lançado. O Pluggy expõe os movimentos por CDB, com IR e IOF |
+| 18/12/2026 | H5: o histórico usa o mês do **calendário** | A pergunta é "quanto a reserva tinha no fim de dezembro". O mês da fatura não tem relação com o saldo de um CDB |
+| 18/12/2026 | H5: os movimentos de CDB resgatado são lidos uma vez só | Cada aplicação vira um CDB e o resgatado continua listado. Reler todos a cada sync cresceria sem limite |
+| 18/12/2026 | H6: a meta de uma caixa é a `META` com o nome dela | Genérico: `RESERVA` ↔ "Reserva" hoje, e uma caixa "Viagem" com meta amanhã é só uma linha nova na aba. Nenhum nome de caixa no código |
+| 18/12/2026 | H6: o aporte do mês é medido no período do mês do app, e o **líquido** decide | O período usa a mesma âncora do app (vencimento), então os salários do dia 15 e do dia 30 caem no mês certo. Líquido porque em dez/26 um valor aplicado saiu de novo dois dias depois, e marcar "aporte feito" seria mentira |
+| 18/12/2026 | H6: a lista de Caixas não reordena enquanto se digita | Ordenar por "tem caixa" fazia a linha pular de lugar na primeira letra |
 | 18/12/2026 | H2: a carga inicial foi feita pela API, com a aba recém-criada e vazia | O app só reescreve `METAS` quando a própria aba é editada nele. Com a aba vazia, não havia nada a atropelar |
 
 ## Próximo épico (E2, entre a H3 e a H4)

@@ -846,6 +846,141 @@ function parcelasDaPessoa(compras,pessoa){
   }).filter(c=>c.parte>0||c.semDono);
 }
 
+// ── Investimentos e caixas (épico Metas e Reserva, H5/H6) ─────────────────────
+// Os cofrinhos do Itaú chegam como CDBs, um por aplicação, todos com o mesmo
+// nome. As três abas são do Apps Script; qual CDB é de qual CAIXA é decisão do
+// usuário e mora no OF_AJUSTES (tipo INV, nome da caixa em `apelido`), o mesmo
+// mecanismo do apelido de cartão. Nenhuma caixa existe no código: elas nascem
+// do que o usuário digita.
+
+// OF_INVESTIMENTOS: investment_id | item_id | nome | tipo | subtipo | saldo |
+//   aplicado | taxa | indexador | data_compra | vencimento | status |
+//   data_saldo | movimentos_lidos_em | atualizado_em
+function rowToInvest(row){
+  return{id:row[0]||"",itemId:row[1]||"",nome:row[2]||"",tipo:row[3]||"",subtipo:row[4]||"",
+    saldo:parseBRL(row[5]),aplicado:parseBRL(row[6]),
+    taxa:String(row[7]??"").trim()===""?null:parseBRL(row[7]),indexador:row[8]||"",
+    dataCompra:parseDataFlex(row[9]),vencimento:parseDataFlex(row[10]),
+    status:String(row[11]||"").toUpperCase(),dataSaldo:parseDataFlex(row[12])};
+}
+// OF_INVEST_HIST: mes | investment_id | saldo | aplicado | status | data_saldo | atualizado_em
+function rowToInvestHist(row){
+  return{mes:parseMesRef(row[0])||"",id:row[1]||"",saldo:parseBRL(row[2]),aplicado:parseBRL(row[3])};
+}
+// OF_INVEST_MOV: mov_id | investment_id | data | tipo | valor | valor_liquido | ir | iof | atualizado_em
+function rowToInvestMov(row){
+  return{id:row[0]||"",investId:row[1]||"",data:parseDataFlex(row[2]),
+    tipo:String(row[3]||"").toUpperCase(),valor:parseBRL(row[4]),liquido:parseBRL(row[5]),
+    ir:parseBRL(row[6]),iof:parseBRL(row[7])};
+}
+
+/** A caixa de um CDB, ou "" se o usuário ainda não disse. */
+function caixaDoInvest(id,ajustes){
+  return String(ajustes?.[chaveAjuste("INV",id)]?.apelido||"").trim();
+}
+
+/** Resgatado não é patrimônio: o banco zera o CDB e continua listando. */
+function investAtivo(i){return i.saldo>0.005&&i.status!=="TOTAL_WITHDRAWAL";}
+
+/**
+ * A meta de saldo de uma caixa é a META cuja chave é o nome dela, sem caixa
+ * nem acento: a meta RESERVA vale para a caixa "Reserva". Uma caixa nova com
+ * meta é uma linha nova na aba METAS, não código novo.
+ */
+function metaDaCaixa(nome,metasVig){
+  const k=normalize(nome);
+  for(const[ch,v] of Object.entries(metasVig||{})) if(normalize(ch)===k) return v;
+  return null;
+}
+
+/**
+ * Os CDBs ativos agrupados por caixa, cada caixa contra a sua meta. Caixa com
+ * meta vem primeiro (é o progresso que se acompanha), depois por saldo. O que
+ * não tem caixa vai à parte, para a tela pedir uma decisão.
+ */
+function caixasDe(invest,ajustes,metasVig){
+  const mapa={},semCaixa=[];
+  let total=0;
+  (invest||[]).filter(investAtivo).forEach(i=>{
+    total+=i.saldo;
+    const nome=caixaDoInvest(i.id,ajustes);
+    if(!nome){semCaixa.push(i);return;}
+    const k=normalize(nome);
+    const c=mapa[k]||(mapa[k]={chave:k,nome,saldo:0,aplicado:0,cdbs:[]});
+    c.saldo+=i.saldo;c.aplicado+=i.aplicado;c.cdbs.push(i);
+  });
+  const caixas=Object.values(mapa).map(c=>{
+    const meta=metaDaCaixa(c.nome,metasVig);
+    return{...c,rendimento:c.saldo-c.aplicado,meta,
+      pct:meta?c.saldo/meta*100:null,falta:meta?Math.max(0,meta-c.saldo):null};
+  }).sort((a,b)=>(b.meta!=null)-(a.meta!=null)||b.saldo-a.saldo);
+  return{caixas,semCaixa,total,
+    totalSemCaixa:semCaixa.reduce((s,i)=>s+i.saldo,0),
+    resgatados:(invest||[]).filter(i=>!investAtivo(i)).length};
+}
+
+/**
+ * Saldo de fim de mês (do CALENDÁRIO) por caixa, do OF_INVEST_HIST. Os CDBs são
+ * agrupados pela caixa de HOJE: mudar um CDB de caixa refaz o passado dela,
+ * que é a pergunta ("quanto a Reserva tinha em novembro?").
+ */
+function evolucaoCaixas(hist,ajustes){
+  const porMes={};
+  (hist||[]).forEach(h=>{
+    if(!h.mes) return;
+    const m=porMes[h.mes]||(porMes[h.mes]={mes:h.mes,total:0,caixas:{},semCaixa:0});
+    m.total+=h.saldo;
+    const nome=caixaDoInvest(h.id,ajustes);
+    if(!nome){m.semCaixa+=h.saldo;return;}
+    const k=normalize(nome);
+    m.caixas[k]=(m.caixas[k]||0)+h.saldo;
+  });
+  return Object.values(porMes).sort((a,b)=>a.mes.localeCompare(b.mes));
+}
+
+/**
+ * As datas que um mês do app cobre: do dia seguinte ao vencimento anterior até
+ * o vencimento. É a mesma âncora do `mesAtualKey` — o mês que o app abre é o
+ * da fatura que ainda se vai pagar —, então o aporte do salário do dia 15 e do
+ * dia 30 cai no mesmo mês em que o resto do orçamento está. Sem cartão, o mês
+ * do calendário.
+ */
+function periodoDoMes(mesRef,diaVenc){
+  const dia=(a,mi,d)=>{
+    const ult=new Date(Date.UTC(a,mi+1,0)).getUTCDate();
+    return `${mesKey(a,mi)}-${String(Math.min(d,ult)).padStart(2,"0")}`;
+  };
+  const{ano,mesIdx}=mesPartes(mesRef);
+  if(!(diaVenc>=1&&diaVenc<=31)) return{ini:`${mesRef}-01`,fim:dia(ano,mesIdx,31)};
+  const ant=mesPartes(mesAnterior(mesRef));
+  const d=new Date(dia(ant.ano,ant.mesIdx,diaVenc)+"T00:00:00Z");
+  d.setUTCDate(d.getUTCDate()+1);
+  return{ini:d.toISOString().slice(0,10),fim:dia(ano,mesIdx,diaVenc)};
+}
+
+/**
+ * O que entrou e saiu dos cofrinhos no período, no total e por caixa. Valor
+ * BRUTO nos dois lados: é o que muda o saldo da caixa (o IR e o IOF do resgate
+ * já saíram do rendimento). Chave "" = CDB ainda sem caixa.
+ */
+function movimentosDoPeriodo(mov,ajustes,ini,fim){
+  const out={aplicado:0,resgatado:0,caixas:{},itens:[]};
+  (mov||[]).forEach(m=>{
+    if(!m.data||m.data<ini||m.data>fim) return;
+    const ap=m.tipo==="APLICACAO";
+    if(!ap&&m.tipo!=="RESGATE") return;
+    const nome=caixaDoInvest(m.investId,ajustes);
+    const k=nome?normalize(nome):"";
+    const c=out.caixas[k]||(out.caixas[k]={aplicado:0,resgatado:0});
+    if(ap){out.aplicado+=m.valor;c.aplicado+=m.valor;}
+    else{out.resgatado+=m.valor;c.resgatado+=m.valor;}
+    out.itens.push({...m,caixa:nome});
+  });
+  out.itens.sort((a,b)=>b.data.localeCompare(a.data));
+  out.liquido=out.aplicado-out.resgatado;
+  return out;
+}
+
 /**
  * Tudo o que pede atenção no mês, num lugar só. Antes estava espalhado: linha
  * âmbar no meio da fatura, aviso na barra do Open Finance, cartão sem dono no
@@ -883,6 +1018,11 @@ function pendenciasDoMes(e){
     p("info",`${fmtBRL(x.total)} a receber de ${x.nome}`,
       nomes.slice(0,2).join(", ")+(nomes.length>2?"…":""),"pagar","Ver");
   });
+  if(e.semCaixa&&e.semCaixa.n>0){
+    p("aviso",`${e.semCaixa.n} ${plural(e.semCaixa.n,"aplicação","aplicações")} sem caixa`,
+      `${fmtBRL(e.semCaixa.valor)} nos cofrinhos sem dizer de qual caixa é`,"caixas","Organizar");
+  }
+  if(e.investErro) p("aviso","Os cofrinhos não sincronizaram",e.investErro,"conexao","Ver");
   if(e.faturaAberta) p("info","A fatura do mês ainda não fechou",
     "O cartão usa a fatura em aberto: os valores podem mudar até o fechamento.","lanc","Ver");
 
@@ -1443,7 +1583,7 @@ const SECOES=[
   {id:"plano", l:"Plano",       curto:"Plano",   q:"Estou dentro do plano?",    Icon:Target},
   {id:"futuro",l:"Futuro",      curto:"Futuro",  q:"O que vem pela frente?",    Icon:TrendingUp},
 ];
-const CADASTROS={id:"cad",l:"Cadastros",q:"Plano, categorias, pessoas e cartões",Icon:SlidersHorizontal};
+const CADASTROS={id:"cad",l:"Cadastros",q:"Plano, categorias, caixas e cartões",Icon:SlidersHorizontal};
 const secaoDe=id=>SECOES.find(s=>s.id===id)||CADASTROS;
 
 /**
@@ -2582,7 +2722,7 @@ function StatusGrupo({g}){
  * Tudo na parte do Caulin (quem usa o app): é a mesma conta do `calcMetas`, e
  * a Luanna recebe o resumo dela pelo WhatsApp, na tela Pagar.
  */
-function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,onIr}){
+function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,reserva,onIr}){
   const g=plano.grupos;
   const base=Math.max(plano.renda,plano.total)||1;
   const fat=v=>Math.max(0,v/base*100);
@@ -2725,22 +2865,7 @@ function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,onIr}){
             ))}
         </div>
 
-        <div className={CARTAO_E2}>
-          <TopoCartao rotulo="Reserva" acao="Ver o plano" onAcao={()=>onIr("planoCad")}/>
-          {plano.metaReserva!=null?(
-            <>
-              <div className="mt-2 flex items-baseline gap-2">
-                <div className="text-title font-bold tabular-nums">{fmtBRL0(plano.metaReserva)}</div>
-                <div className="text-small text-gf-text-dim">é a meta</div>
-              </div>
-              <p className="mt-1.5 mb-0 text-meta text-gf-text-dim">
-                O saldo vai chegar sozinho dos cofrinhos do banco, pelo Open Finance (em construção).
-              </p>
-            </>
-          ):(
-            <p className="mt-2 mb-0 text-small text-gf-text-dim">Sem meta de reserva cadastrada para este mês.</p>
-          )}
-        </div>
+        <CardReserva reserva={reserva} onIr={onIr} compacto/>
 
         {confianca&&(
           <div className={CARTAO_E2}>
@@ -3036,8 +3161,258 @@ const COR_REC="#e24d8b", COR_PAR="#338ced";
  *
  * Tudo na parte do Caulin, como as outras telas.
  */
+/**
+ * Saldo de fim de mês de uma caixa, em barras, com a meta tracejada. Uma série
+ * só: sem legenda, o valor do último mês escrito ao lado da barra.
+ */
+function SerieSaldo({pontos,meta,cor}){
+  const W=360,H=96,pl=8,pr=64,pt=10,pb=18,n=pontos.length;
+  const ymax=Math.max(1,meta||0,...pontos.map(p=>p.v))*1.08;
+  const passo=(W-pl-pr)/Math.max(n,1);
+  const larg=Math.min(28,passo*0.6);
+  const y=v=>pt+(1-v/ymax)*(H-pt-pb);
+  const ult=pontos[n-1];
+  return(
+    <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img"
+      aria-label="Saldo no fim de cada mês">
+      <line x1={pl} x2={W-pr} y1={y(0)} y2={y(0)} stroke={C.borderSoft}/>
+      {meta>0&&(
+        <g>
+          <line x1={pl} x2={W-pr} y1={y(meta)} y2={y(meta)} stroke={C.textDim} strokeWidth="1.5" strokeDasharray="4 3"/>
+          <text x={W-pr+6} y={y(meta)+3} fill={C.textMuted} style={{fontSize:"var(--fs-micro)"}}>meta</text>
+        </g>
+      )}
+      {pontos.map((p,i)=>{
+        const cx=pl+passo*(i+0.5),h=Math.max(1,y(0)-y(p.v));
+        return(
+          <g key={p.mes}>
+            <rect x={cx-larg/2} y={y(0)-h} width={larg} height={h} rx="4" fill={cor}>
+              <title>{`${mesLabel(p.mes)}: ${fmtBRL(p.v)}`}</title>
+            </rect>
+            <text x={cx} y={H-5} textAnchor="middle" fill={C.textMuted} style={{fontSize:"var(--fs-micro)"}}>
+              {mesLabelCurto(p.mes).slice(0,3).toLowerCase()}
+            </text>
+          </g>
+        );
+      })}
+      {ult&&(
+        <text x={pl+passo*(n-0.5)+larg/2+6} y={y(ult.v)+4} fill={C.text}
+          style={{fontSize:"var(--fs-meta)",fontWeight:600}}>{fmtBRL0(ult.v)}</text>
+      )}
+    </svg>
+  );
+}
+
+/**
+ * A reserva: o saldo dos cofrinhos por caixa, contra a meta, e se o aporte do
+ * mês saiu DE FATO (aplicação no banco, não só o lançamento). `compacto` é a
+ * versão da tela Mês: só a caixa principal e o aporte.
+ *
+ * A caixa principal é a primeira com meta (caixasDe já as põe na frente).
+ * Nenhum nome de caixa no código: "Reserva" só é especial porque a meta
+ * RESERVA tem o nome dela.
+ */
+function CardReserva({reserva:r,onIr,compacto}){
+  const princ=r.caixas.find(c=>c.meta!=null)||null;
+  const per=`${dataCurta(r.periodo.ini)} a ${dataCurta(r.periodo.fim)}`;
+  // O LÍQUIDO decide se o aporte saiu: aplicar e resgatar no mesmo mês não faz
+  // a reserva crescer (caso real: dez/26, uma aplicação resgatada 2 dias depois).
+  const teveResgate=r.mov.resgatado>0.005;
+  const aporteFeito=r.aportePlanejado!=null&&r.mov.liquido>=r.aportePlanejado-0.005;
+  const evol=princ?r.evolucao.map(m=>({mes:m.mes,v:m.caixas[princ.chave]||0})):
+    r.evolucao.map(m=>({mes:m.mes,v:m.total}));
+
+  if(!r.temDados){
+    return(
+      <div className={CARTAO_E2}>
+        <TopoCartao rotulo="Reserva" acao="Ver o plano" onAcao={()=>onIr("planoCad")}/>
+        {r.metaReserva!=null&&(
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-title font-bold tabular-nums">{fmtBRL0(r.metaReserva)}</span>
+            <span className="text-small text-gf-text-dim">é a meta</span>
+          </div>
+        )}
+        <p className={cn("mt-1.5 mb-0 text-small",r.investErro?"text-gf-amber-600":"text-gf-text-dim")}>
+          {r.investErro
+            ?<><TriangleAlert className="mr-1 inline size-3.5 align-[-2px]"/>Os cofrinhos não sincronizaram: {r.investErro}</>
+            :"Os cofrinhos ainda não chegaram pelo Open Finance. Eles entram no próximo sync."}
+        </p>
+      </div>
+    );
+  }
+
+  return(
+    <div className={CARTAO_E2}>
+      <TopoCartao rotulo="Reserva" acao={compacto?"Ver no Futuro":"Caixas"}
+        onAcao={()=>onIr(compacto?"futuro":"caixas")}/>
+      {princ?(
+        <>
+          <div className="mt-2 flex flex-wrap items-baseline gap-x-2">
+            <span className="text-title font-bold tabular-nums">{fmtBRL0(princ.saldo)}</span>
+            <span className="text-small text-gf-text-dim">
+              {princ.nome} · de {fmtBRL0(princ.meta)} ({pctBR(princ.pct)})
+            </span>
+          </div>
+          <div className="mt-2"><Trilho pct={princ.pct} cor={COR_GRUPO.INV} alto/></div>
+          <div className={cn("mt-1.5 flex items-center gap-1.5 text-meta",princ.falta>0?"text-gf-text-dim":"text-gf-green-600")}>
+            {princ.falta>0?`Faltam ${fmtBRL0(princ.falta)}`:<><Check className="size-3.5"/>Meta batida</>}
+          </div>
+        </>
+      ):(
+        <>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-title font-bold tabular-nums">{fmtBRL0(r.total)}</span>
+            <span className="text-small text-gf-text-dim">nos cofrinhos</span>
+          </div>
+          <p className="mt-1 mb-0 text-meta text-gf-text-dim">
+            {r.metaReserva!=null
+              ?"A meta da reserva vale para a caixa chamada Reserva, e nenhuma tem esse nome ainda."
+              :"Sem meta de reserva cadastrada para este mês."}
+          </p>
+        </>
+      )}
+
+      <div className="mt-3 border-t border-gf-border-soft pt-2.5">
+        <div className="flex items-center gap-1.5 text-small">
+          {r.aportePlanejado!=null&&(aporteFeito
+            ?<Check className="size-3.5 shrink-0 text-gf-green-600"/>
+            :<TriangleAlert className="size-3.5 shrink-0 text-gf-amber-600"/>)}
+          <span className="min-w-0">
+            {teveResgate?"Entrou no mês, líquido: ":"Aplicado no mês: "}
+            <b className="tabular-nums">{fmtBRL(teveResgate?r.mov.liquido:r.mov.aplicado)}</b>
+            {r.aportePlanejado!=null&&<span className="text-gf-text-dim"> de {fmtBRL(r.aportePlanejado)} do plano</span>}
+          </span>
+        </div>
+        <div className="mt-0.5 text-meta text-gf-text-muted">
+          {per}{teveResgate?` · aplicado ${fmtBRL(r.mov.aplicado)} · resgatado ${fmtBRL(r.mov.resgatado)}`:""}
+        </div>
+      </div>
+
+      {!compacto&&(
+        <>
+          {r.caixas.length>(princ?1:0)&&(
+            <div className="mt-3 border-t border-gf-border-soft pt-1">
+              {r.caixas.filter(c=>c!==princ).map(c=>(
+                <div key={c.chave} className="flex items-center gap-2.5 border-b border-gf-border-soft py-2 last:border-b-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-body">{c.nome}</div>
+                    <div className="text-meta text-gf-text-dim">
+                      {c.cdbs.length} {c.cdbs.length===1?"aplicação":"aplicações"}
+                      {c.meta!=null?` · ${pctBR(c.pct)} de ${fmtBRL0(c.meta)}`:""}
+                    </div>
+                  </div>
+                  <b className="shrink-0 text-body tabular-nums">{fmtBRL(c.saldo)}</b>
+                </div>
+              ))}
+            </div>
+          )}
+          {r.semCaixa.length>0&&(
+            <button onClick={()=>onIr("caixas")}
+              className="gf-btn mt-2 flex w-full items-center gap-2 rounded-lg border border-gf-amber-100 bg-gf-amber-50 px-3 py-2 text-left text-small text-gf-amber-600">
+              <TriangleAlert className="size-3.5 shrink-0"/>
+              <span className="min-w-0 flex-1">
+                {fmtBRL(r.totalSemCaixa)} em {r.semCaixa.length} {r.semCaixa.length===1?"aplicação":"aplicações"} sem caixa
+              </span>
+              <span className="shrink-0 font-semibold">Organizar ›</span>
+            </button>
+          )}
+          {evol.length>0&&(
+            <div className="mt-3">
+              <div className="text-meta text-gf-text-dim">
+                {princ?princ.nome:"Cofrinhos"} no fim de cada mês
+              </div>
+              <SerieSaldo pontos={evol.slice(-12)} meta={princ?.meta} cor={COR_GRUPO.INV}/>
+              {evol.length<3&&(
+                <p className="mt-1 mb-0 text-meta text-gf-text-muted">
+                  O banco só informa o saldo de hoje: a evolução começa em {mesLabelCurto(evol[0].mes)} e cresce um mês por vez.
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Cadastros › Caixas: dizer de qual cofrinho é cada CDB. O banco cria um CDB
+ * por aplicação e o Open Finance não manda o nome do cofrinho, então essa
+ * ligação é do usuário (OF_AJUSTES, tipo INV) e dura entre syncs. A caixa
+ * nasce do que se digita: não há lista fixa.
+ */
+function CadCaixas({invest,ajustes,metasVig,onCaixa,isMobile}){
+  const cx=caixasDe(invest,ajustes,metasVig);
+  const nomes=cx.caixas.map(c=>c.nome);
+  // Ordem estável, pela aplicação mais recente (a que acabou de ser feita é a
+  // que falta classificar). Ordenar por "tem caixa" faria a linha pular de
+  // lugar na primeira letra digitada.
+  const ativos=invest.filter(investAtivo).sort((a,b)=>
+    String(b.dataCompra).localeCompare(String(a.dataCompra))||b.saldo-a.saldo||a.id.localeCompare(b.id));
+  const vence=v=>{const m=String(v||"").match(/^(\d{4})-(\d{2})/);return m?mesLabelCurto(`${m[1]}-${m[2]}`):"";};
+  return(
+    <div className={cn(CARTAO_E2,"max-w-[760px]")}>
+      <div className="text-strong font-semibold">Caixas</div>
+      <div className="text-small text-gf-text-dim">
+        Cada aplicação num cofrinho vira um CDB no banco, e o Open Finance não diz de qual cofrinho ele é.
+        Diga aqui uma vez: os próximos syncs mantêm. Para achar no app do banco, compare a data e o valor da aplicação.
+      </div>
+
+      {cx.caixas.length>0&&(
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {cx.caixas.map(c=>(
+            <span key={c.chave} className="rounded-full border border-gf-border px-2.5 py-1 text-meta">
+              <b>{c.nome}</b> <span className="tabular-nums">{fmtBRL(c.saldo)}</span>
+              {c.meta!=null&&<span className="text-gf-text-dim"> · meta {fmtBRL0(c.meta)}</span>}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {ativos.length===0&&(
+        <p className="mt-3 mb-0 text-small text-gf-text-muted">
+          Nenhuma aplicação ativa chegou pelo Open Finance ainda.
+        </p>
+      )}
+      <datalist id="gf-caixas">{nomes.map(n=><option key={n} value={n}/>)}</datalist>
+      <div className="mt-2">
+        {ativos.map(i=>{
+          const caixa=caixaDoInvest(i.id,ajustes);
+          return(
+            <div key={i.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gf-border-soft py-3 last:border-b-0">
+              <div className="min-w-0 flex-1 basis-56">
+                <div className="flex items-center gap-1.5 text-body font-medium">
+                  {!caixa&&<TriangleAlert className="size-3.5 shrink-0 text-gf-amber-600" aria-label="sem caixa"/>}
+                  <span className="tabular-nums">{fmtBRL(i.saldo)}</span>
+                  <span className="truncate font-normal text-gf-text-dim">
+                    · {i.subtipo||i.tipo||"investimento"}{i.taxa!=null?` ${i.taxa}% ${i.indexador}`:""}
+                  </span>
+                </div>
+                <div className="text-meta text-gf-text-muted">
+                  {[i.dataCompra?`aplicado em ${dataCurta(i.dataCompra)}/${i.dataCompra.slice(0,4)}`:"",
+                    `${fmtBRL(i.aplicado)} aplicados`,i.vencimento?`vence ${vence(i.vencimento)}`:""].filter(Boolean).join(" · ")}
+                </div>
+              </div>
+              <input value={ajustes[chaveAjuste("INV",i.id)]?.apelido||""} list="gf-caixas"
+                onChange={e=>onCaixa(i.id,e.target.value)} aria-label={`Caixa da aplicação de ${fmtBRL(i.aplicado)}`}
+                placeholder="Caixa (ex.: Reserva)"
+                style={{...(isMobile?inpM:inp),maxWidth:isMobile?undefined:220,
+                  borderColor:caixa?C.border:C.amber600}}/>
+            </div>
+          );
+        })}
+      </div>
+      {cx.resgatados>0&&(
+        <p className="mt-3 mb-0 text-meta text-gf-text-muted">
+          {cx.resgatados} {cx.resgatados===1?"aplicação resgatada fica escondida":"aplicações resgatadas ficam escondidas"}: o banco zera o CDB e continua listando.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function TelaFuturo(pp){
-  const{mesRef,futuros,recorrentes,encerrados,compras,renda,metaReserva,onEncerrar,onVerMes,onIr}=pp;
+  const{mesRef,futuros,recorrentes,encerrados,compras,renda,reserva,onEncerrar,onVerMes,onIr}=pp;
   const max=Math.max(1,...futuros.map(f=>f.total));
   const prim=futuros[0];
   const ativo=r=>!(encerrados[r.chave]&&encerrados[r.chave]<=mesProximo(mesRef));
@@ -3166,25 +3541,7 @@ function TelaFuturo(pp){
             ))}
           </div>
 
-          <div className={CARTAO_E2}>
-            <Rotulo>Reserva</Rotulo>
-            {metaReserva!=null?(
-              <>
-                <div className="mt-2 flex items-baseline gap-2">
-                  <span className="text-title font-bold tabular-nums">{fmtBRL0(metaReserva)}</span>
-                  <span className="text-small text-gf-text-dim">de meta</span>
-                </div>
-                <p className="mt-1.5 mb-0 text-small text-gf-text-dim">
-                  O saldo e as caixas vão chegar sozinhos dos cofrinhos pelo Open Finance (em construção).
-                </p>
-              </>
-            ):(
-              <p className="mt-2 mb-0 text-small text-gf-text-dim">
-                Sem meta de reserva valendo neste mês.{" "}
-                <button onClick={()=>onIr("planoCad")} className="gf-btn rounded text-gf-teal-600">Ver o cadastro ›</button>
-              </p>
-            )}
-          </div>
+          <CardReserva reserva={reserva} onIr={onIr}/>
         </div>
       </div>
     </div>
@@ -3791,6 +4148,10 @@ export default function App(){
   const [ofCartoes,setOfCartoes]=useState([]);
   const [ofFaturas,setOfFaturas]=useState([]);
   const [ofStatus,setOfStatus]=useState({});
+  // Investimentos (E1-H5/H6): as três abas do Apps Script. As caixas vêm do OF_AJUSTES.
+  const [ofInvest,setOfInvest]=useState([]);
+  const [ofInvestHist,setOfInvestHist]=useState([]);
+  const [ofInvestMov,setOfInvestMov]=useState([]);
   const [ajustes,setAjustes]=useState({});
   const [pedindoSync,setPedindoSync]=useState(false);
   const [parcelaMes,setParcelaMes]=useState(null);
@@ -4030,6 +4391,7 @@ export default function App(){
       // Uma aba por vez: com Promise.all, uma única aba faltando derrubaria a
       // leitura inteira e o Open Finance sumiria da tela sem erro visível.
       let ofTx=[],ofCards=[],ofBills=[],ofAdj={},ofSt={},listaPessoas=[],mapaPago={},listaMetas=[];
+      let ofInv=[],ofInvH=[],ofInvM=[];
       const lerAba=async(faixa,fn)=>{
         try{ return fn(await sheetsGet(faixa)); }
         catch(e){ console.warn(`Aba ${faixa.split("!")[0]} ausente ou ilegível.`,e); }
@@ -4050,6 +4412,9 @@ export default function App(){
           if(!mapaPago[m]) mapaPago[m]={};
           mapaPago[m][k]=true;});}),
         lerAba("METAS!A2:F",        rows=>{listaMetas=rows.filter(r=>r[0]).map(rowToMeta);}),
+        lerAba("OF_INVESTIMENTOS!A2:O",rows=>{ofInv=rows.filter(r=>r[0]).map(rowToInvest);}),
+        lerAba("OF_INVEST_HIST!A2:G",  rows=>{ofInvH=rows.filter(r=>r[1]).map(rowToInvestHist);}),
+        lerAba("OF_INVEST_MOV!A2:I",   rows=>{ofInvM=rows.filter(r=>r[0]).map(rowToInvestMov);}),
       ]);
       setOfTransacoes(ofTx);
       setOfCartoes(ofCards);
@@ -4059,6 +4424,9 @@ export default function App(){
       setPessoas(listaPessoas);
       setPago(mapaPago);
       setMetas(listaMetas);
+      setOfInvest(ofInv);
+      setOfInvestHist(ofInvH);
+      setOfInvestMov(ofInvM);
 
       const mesesOF=new Set(ofTx.map(t=>t.mesRef).filter(Boolean));
       const allMeses=new Set([...Object.keys(byMesRD),...Object.keys(byMesInv),
@@ -4434,6 +4802,19 @@ export default function App(){
     porMes:projFuturo.porMes});
   /** Encerrar (ou desfazer, com mês vazio) a projeção de um recorrente. */
   const encerrarRecorrente=(r,mes)=>setAjuste("REC",r.chave,{mesRefOverride:mes});
+  // A reserva: cofrinhos por caixa, a evolução e o que foi aplicado no mês do app.
+  const periodoMes=periodoDoMes(mesRef,diaDoCartao(ofCartoes,"vencimento"));
+  const reserva={
+    ...caixasDe(ofInvest,ajustes,metasVigentes(metas,mesRef).metas),
+    temDados:ofInvest.length>0,
+    evolucao:evolucaoCaixas(ofInvestHist,ajustes),
+    mov:movimentosDoPeriodo(ofInvestMov,ajustes,periodoMes.ini,periodoMes.fim),
+    periodo:periodoMes,
+    aportePlanejado:mesPlano.aporte?mesPlano.aporte.planejado:null,
+    metaReserva:mesPlano.metaReserva,
+    investErro:String(ofStatus.invest_erro||""),
+  };
+  const definirCaixa=(id,nome)=>setAjuste("INV",id,{apelido:nome});
   const hBanco=horasDesde(pluggyEm);
   const pendencias=pendenciasDoMes({
     erroSync,faturasPendentes,divergentes:divergentesBanco,
@@ -4441,11 +4822,13 @@ export default function App(){
     revisar:paraRevisar.length,semDonoValor:ck.valorSemDono,
     estouros:mesPlano.estouros,semCategoria:mesPlano.semCategoria,
     aReceber:ck.aReceber,faturaAberta:checklistEmAberto,
+    semCaixa:{n:reserva.semCaixa.length,valor:reserva.totalSemCaixa},
+    investErro:reserva.investErro,
   });
   const irPara=id=>{setTela(id);window.scrollTo(0,0);};
   /** Ir de uma pendência ou atalho para onde ela se resolve. */
   const irParaAlvo=ir=>{
-    if(ir==="conexao"||ir==="categorias"||ir==="cartoes"||ir==="planoCad"){
+    if(ir==="conexao"||ir==="categorias"||ir==="cartoes"||ir==="caixas"||ir==="planoCad"){
       setCadVista(ir==="planoCad"?"plano":ir); irPara("cad"); return;
     }
     irPara(ir);
@@ -4654,7 +5037,7 @@ export default function App(){
 
         {tela==="mes"&&(
           <TelaMes mesRef={mesRef} plano={mesPlano} progresso={progressoEU} pendencias={pendencias}
-            futuros={futuros} confianca={confianca} onIr={irParaAlvo}/>
+            futuros={futuros} confianca={confianca} reserva={reserva} onIr={irParaAlvo}/>
         )}
 
         {tela==="plano"&&(
@@ -4705,7 +5088,7 @@ export default function App(){
 
         {tela==="futuro"&&(
           <TelaFuturo mesRef={mesRef} futuros={futuros} recorrentes={recorrentes} encerrados={encerrados}
-            compras={proj.compras} renda={mesPlano.renda} metaReserva={mesPlano.metaReserva}
+            compras={proj.compras} renda={mesPlano.renda} reserva={reserva}
             onEncerrar={encerrarRecorrente} onIr={irParaAlvo}
             onVerMes={m=>{const pm=projFuturo.porMes.find(x=>x.mesRef===m); if(pm) setParcelaMes(pm);}}/>
         )}
@@ -4713,7 +5096,7 @@ export default function App(){
         {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}
         {tela==="cad"&&(
           <div className="mb-4 flex flex-wrap gap-1.5">
-            {[["plano","Plano"],["categorias","Categorias e dicionário"],["pessoas","Pessoas"],["cartoes","Cartões"],["conexao","Conexão"]].map(([k,l])=>(
+            {[["plano","Plano"],["categorias","Categorias e dicionário"],["pessoas","Pessoas"],["caixas","Caixas"],["cartoes","Cartões"],["conexao","Conexão"]].map(([k,l])=>(
               <Chip key={k} on={cadVista===k} onClick={()=>setCadVista(k)}>{l}</Chip>
             ))}
           </div>
@@ -4724,6 +5107,10 @@ export default function App(){
             usoDoDict={usoDoDict} isMobile={isMobile}
             cobertura={cobertura} mesRef={mesRef} onCategorizar={categorizar}
             metas={metas} onMetas={salvarMetas} onConfirmar={setConfirmar}/>
+        )}
+        {tela==="cad"&&cadVista==="caixas"&&(
+          <CadCaixas invest={ofInvest} ajustes={ajustes} metasVig={metasVigentes(metas,mesRef).metas}
+            onCaixa={definirCaixa} isMobile={isMobile}/>
         )}
         {tela==="cad"&&cadVista==="cartoes"&&(
           <div className={cn(CARTAO_E2,"max-w-[720px]")}>
