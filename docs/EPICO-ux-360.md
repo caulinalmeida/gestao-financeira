@@ -26,7 +26,7 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | F3 | Pagar: o checklist reorganizado | ✅ 18/12 |
 | F4 | Lançamentos: uma lista só, com "Para revisar" no topo | ✅ 18/12 |
 | F5 | Plano: o mês contra a regra, os tetos e a evolução (é a H4 do E1) | ✅ 18/12 |
-| F6 | Futuro: recorrentes, parcelas e reserva | ⬜ |
+| F6 | Futuro: recorrentes, parcelas e reserva | ✅ 18/12 |
 | F7 | Cadastros: o plano com vigências, categorias, pessoas, cartões e conexão | ⬜ |
 
 > **Como as fatias foram feitas (18/12):** o Caulin deu autonomia total para construir as sete
@@ -105,6 +105,28 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 - Seção 26 do `qa-app.cjs`: a base fechada ou aberta com manual e legado, a série, o ponto e a
   próxima regra.
 
+### F6: Futuro
+- **Em largura cheia, o comprometido nos próximos 12 meses**, em duas camadas: recorrentes (magenta)
+  e parcelas (azul). A frase embaixo diz quanto do mês que vem já está gasto antes de qualquer compra
+  nova, e quanto isso é da renda. Clicar num mês abre as parcelas dele, no mesmo modal da aba Parcelas
+  antiga.
+- **Gastos recorrentes** são as compras do cartão classificadas como RECORRENTE mais as contas
+  lançadas como DESPESA FIXA, cada uma com o valor por mês e por ano.
+- **Encerrar um recorrente** (quando você cancela) o tira da projeção a partir do mês que vem, sem
+  apagar nada. "Desfazer" volta a projetar. É gravado no `OF_AJUSTES` com tipo `REC`,
+  `ref_id = chaveRecorrente` e o mês em `mes_ref_override`: é decisão do usuário, a aba já é do app e
+  nenhuma coluna nova foi criada. A limpeza de histórico do Apps Script só poda ajuste `TX` órfão,
+  então não toca nestes.
+- **Compras parceladas** mostram a parte por mês, o progresso, quando terminam e quanto falta. Compra
+  só de outra pessoa sai da lista; compra sem dono fica, marcada.
+- **A reserva mostra só a meta vigente.** O saldo e as caixas dependem da E1-H5/H6, que ainda não
+  existem.
+- A aba Parcelas antiga (`PainelParcelas`, `CardCompra`, `MetricCard`) saiu: tudo o que ela mostrava
+  está aqui.
+- Teste no modo local: encerrar o seguro baixou janeiro de R$ 3.343 para R$ 3.018 e tentou gravar
+  uma linha a mais no `OF_AJUSTES`; desfazer voltou os dois. Nenhuma requisição ao Google.
+- Seção 27 do `qa-app.cjs`.
+
 ## Registro de decisões
 
 | Data | Decisão | Por quê |
@@ -115,4 +137,4 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | 18/12/2026 | Mockup aprovado, e Futuro ganha os **gastos recorrentes** | Pedido do Caulin na aprovação: ver, além das parcelas, as assinaturas, o seguro do carro e as contas fixas. O compromisso futuro tem duas camadas, recorrentes (a base que se repete) e parcelas (que vão acabando), num gráfico empilhado com o par magenta `#e24d8b` e azul `#338ced`, validado. Cada recorrente mostra o valor por mês e por ano |
 | 18/12/2026 | Futuro: o gráfico vai em largura cheia, e as duas colunas embaixo ficam com alturas parecidas | Com os recorrentes, a coluna da esquerda ficou com o dobro da altura da direita. Isso é o defeito que o plano da tela Metas (04/12) já mandava evitar |
 | 18/12/2026 | A captura usa o protocolo do DevTools, não `msedge --screenshot` | No Windows, a janela headless tem largura mínima de ~500px. Pedindo 390, o app se desenhava em 500 e a foto saía cortada, então o celular nunca aparecia de verdade. A emulação de viewport faz o `matchMedia` do app enxergar 390. Não precisa de dependência nova, porque o WebSocket é nativo do Node 22+ |
-| 18/12/2026 | **Em aberto, para a implementação:** onde gravar o "Encerrar" de um recorrente | Recorrente = fixo no cartão ou conta fixa. Encerrar precisa durar entre syncs, e o candidato natural é o `OF_AJUSTES` (decisão do usuário), não uma coluna nova. Decidir na história que construir o Futuro |
+| 18/12/2026 | O "Encerrar" de um recorrente é gravado no `OF_AJUSTES`, com tipo `REC` | Recorrente = fixo no cartão ou conta fixa. Encerrar precisa durar entre syncs; é decisão do usuário (como o dono de uma transação), a aba já é do app, e nada de coluna nova. Decidido na F6 |

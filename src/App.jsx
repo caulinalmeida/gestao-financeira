@@ -789,6 +789,37 @@ function compromissosFuturos(entrada){
 }
 
 /**
+ * Os recorrentes que o usuário encerrou: {chave: "AAAA-MM"}, o primeiro mês
+ * em que deixam de ser projetados.
+ *
+ * Moram no OF_AJUSTES (tipo REC, ref_id = chaveRecorrente, mês em
+ * mes_ref_override) porque são uma DECISÃO do usuário, como o dono de uma
+ * transação: têm que durar entre syncs, e a aba já é do app. Nenhuma coluna
+ * nova. A limpeza de histórico do Apps Script só poda ajuste TX órfão, então
+ * não toca nestes.
+ */
+function encerradosDe(ajustes){
+  const out={};
+  Object.values(ajustes||{}).forEach(a=>{
+    if(a.tipo==="REC"&&a.refId&&ehMesKey(a.mesRefOverride)) out[a.refId]=a.mesRefOverride;
+  });
+  return out;
+}
+
+/**
+ * As compras parceladas em curso, na parte da pessoa: quanto por mês, quanto
+ * falta e quando termina. Compra só de outra pessoa sai; compra sem dono fica,
+ * marcada, porque ninguém decidiu ainda de quem ela é.
+ */
+function parcelasDaPessoa(compras,pessoa){
+  return(compras||[]).map(c=>{
+    const parte=valorDe(c.valorParcela,c.dono,pessoa);
+    return{...c,parte,faltaParte:parte*c.restantes,semDono:!c.dono,
+      pagas:c.proximaNum-1};
+  }).filter(c=>c.parte>0||c.semDono);
+}
+
+/**
  * Tudo o que pede atenção no mês, num lugar só. Antes estava espalhado: linha
  * âmbar no meio da fatura, aviso na barra do Open Finance, cartão sem dono no
  * checklist, teto estourado em lugar nenhum.
@@ -1612,45 +1643,6 @@ const ACCENTS={
   none:{bg:C.surfaceAlt,color:C.textDim,border:C.border},
 };
 
-// Mesmos acentos, em classe. Tailwind não monta nome de classe em tempo de
-// execução, então a tabela tem que estar escrita por extenso.
-const ACENTO_CLS={
-  teal:  {card:"border-gf-teal-600/25 bg-gf-teal-600/8",     texto:"text-gf-teal-600",  hex:C.teal600},
-  red:   {card:"border-gf-red-600/25 bg-gf-red-600/8",       texto:"text-gf-red-600",   hex:C.red600},
-  green: {card:"border-gf-green-600/25 bg-gf-green-600/8",   texto:"text-gf-green-600", hex:C.green600},
-  purple:{card:"border-gf-purple-600/25 bg-gf-purple-600/8", texto:"text-gf-purple-600",hex:C.purple600},
-  blue:  {card:"border-gf-blue-600/25 bg-gf-blue-600/8",     texto:"text-gf-blue-600",  hex:C.blue600},
-  amber: {card:"border-gf-amber-600/25 bg-gf-amber-600/8",   texto:"text-gf-amber-600", hex:C.amber600},
-  none:  {card:"border-gf-border bg-gf-surface-alt",         texto:"text-gf-text-dim",  hex:C.textDim},
-};
-
-/**
- * Cartão de número. É o tijolo do resumo — Parcelas e Checklist são feitos deles.
- *
- * O fundo passou a ser a cor viva a 8%, em vez do tom sólido `*50`. Com oito
- * cartões na tela, oito fundos sólidos viravam um arco-íris em que nada se
- * destacava; a 8% eles lêem como família e sobra contraste para o que importa.
- * `destaque` é para o único número que a tela existe para responder.
- */
-function MetricCard({label,value,sub,accent,icon,children,destaque}){
-  const a=ACENTO_CLS[accent||"none"];
-  return(
-    <div className={cn("rounded-xl border p-3.5 md:rounded-2xl md:p-4",a.card)}>
-      <div className="mb-1.5 flex items-center gap-1.5">
-        {icon&&<span className="shrink-0 text-body leading-none opacity-80">{icon}</span>}
-        <span className={cn("truncate text-micro font-bold tracking-[0.07em] uppercase opacity-80",a.texto)}>
-          {label}
-        </span>
-      </div>
-      <div className={cn("font-bold tracking-tight tabular-nums",
-        destaque?"text-hero leading-none md:text-hero":"text-title leading-tight md:text-title",
-        a.texto)}>{value}</div>
-      {sub&&<div className={cn("mt-1 text-meta leading-snug opacity-70",a.texto)}>{sub}</div>}
-      {children}
-    </div>
-  );
-}
-
 function ProgressBar({pct,color}){
   return(
     <div style={{height:4,borderRadius:4,background:"rgba(255,255,255,0.10)",overflow:"hidden"}}>
@@ -1890,203 +1882,8 @@ function ConfirmModal({titulo,texto,onConfirm,onClose}){
   );
 }
 
-/**
- * Aba Parcelas: o que já está comprometido nos próximos meses.
- *
- * A pergunta que ela responde é "quanto do meu mês que vem já está gasto", e a
- * segunda é "o que vai sair da conta em breve" — por isso o alerta de quitação
- * fica no topo, antes da lista.
- */
-const COLS_COMPRAS=["Compra","Obs","Cartão","Dono","Próxima","Valor/mês","Restam","Falta","Termina"];
-const ACESSORES_COMPRAS={
-  "Compra":c=>c.nome,"Obs":c=>c.obs,"Cartão":c=>c.cartao,"Dono":c=>c.dono,
-  "Próxima":c=>c.proximaNum,"Valor/mês":c=>c.valorParcela,
-  "Restam":c=>c.restantes,"Falta":c=>c.falta,"Termina":c=>c.mesFinal,
-};
 
-/**
- * Uma compra parcelada em andamento, no mobile.
- *
- * Diferente do `CardFatura`, aqui não há nada para editar — a aba Parcelas é
- * derivada, não armazena. Então as nove colunas cabem abertas: identificação em
- * cima, os três números que importam ("qual parcela", "quanto por mês", "quanto
- * falta") numa faixa, e o mês de término no rodapé.
- */
-function CardCompra({c}){
-  const corDono=c.dono==="Luanna"?"text-gf-purple-600":c.dono==="Caulin"?"text-gf-teal-600":"text-gf-text-dim";
-  return(
-    <div className="rounded-xl border border-gf-border-soft bg-gf-surface-alt p-3">
-      <div className="flex items-start gap-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="line-clamp-2 text-body leading-snug font-medium break-words text-gf-text" title={c.nome}>{c.nome}</div>
-          {/* A obs é o que você escreveu na fatura — costuma ser o nome de verdade
-              da compra, já que a descrição do banco vem cifrada. */}
-          {c.obs&&<div className="truncate text-meta text-gf-text-dim" title={c.obs}>{c.obs}</div>}
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-micro text-gf-text-muted">
-            <span>{c.cartao}</span>
-            <span>·</span>
-            <span className={c.dono?corDono:"text-gf-amber-600"}>{c.dono||"sem dono"}</span>
-          </div>
-        </div>
-        <div className="shrink-0 text-right">
-          <div className="text-body font-semibold tabular-nums text-gf-text">{fmtBRL(c.valorParcela)}</div>
-          <div className="text-micro text-gf-text-muted">por mês</div>
-        </div>
-      </div>
 
-      <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-gf-border-soft pt-2.5 text-center">
-        <div>
-          <div className="text-small font-semibold tabular-nums text-gf-text">
-            {String(c.proximaNum).padStart(2,"0")}/{String(c.parcelaTotal).padStart(2,"0")}
-          </div>
-          <div className="text-micro text-gf-text-muted">próxima</div>
-        </div>
-        <div>
-          <div className="text-small font-semibold tabular-nums text-gf-text">{c.restantes}×</div>
-          <div className="text-micro text-gf-text-muted">restam</div>
-        </div>
-        <div>
-          <div className="text-small font-semibold tabular-nums text-gf-text">{fmtBRL(c.falta)}</div>
-          <div className="text-micro text-gf-text-muted">falta</div>
-        </div>
-      </div>
-
-      <div className="mt-2 flex justify-end">
-        {c.terminaEsteMes
-          ?<Badge color="ok">termina {mesLabelCurto(c.mesFinal)}</Badge>
-          :<span className="text-micro text-gf-text-muted">termina {mesLabelCurto(c.mesFinal)}</span>}
-      </div>
-    </div>
-  );
-}
-
-function PainelParcelas({proj,mesRef,isMobile,onVerMes}){
-  const{compras,porMes,terminando,totalFalta,totalMesBase}=proj;
-  const [sort,toggleSort,definirSort]=useSort();
-  const comprasOrd=ordenarLinhas(compras,sort,ACESSORES_COMPRAS);
-  const pico=Math.max(...porMes.map(m=>m.total),1);
-  const mesesComAlgo=porMes.filter(m=>m.total>0);
-  const liberaNoMes=terminando.reduce((a,c)=>a+c.valorParcela,0);
-
-  if(!compras.length) return(
-    <div style={card}><EmptyState icon="📅">
-      Nenhuma compra parcelada em andamento a partir de {mesLabel(mesRef)}.
-    </EmptyState></div>
-  );
-
-  return(
-    <div>
-      <div style={{display:"grid",gridTemplateColumns:isMobile?"repeat(2,minmax(0,1fr))":"repeat(3,minmax(0,1fr))",gap:10,marginBottom:14}}>
-        <MetricCard label={`Parcelas em ${mesLabelCurto(mesRef)}`} icon="📅"
-          value={fmtBRL(totalMesBase)} accent="blue"
-          sub={`${porMes[0]?.qtd||0} parcela${(porMes[0]?.qtd||0)===1?"":"s"}`}/>
-        <MetricCard label="Falta pagar no total" icon="⏳"
-          value={fmtBRL(totalFalta)} accent="amber"
-          sub={`${compras.length} compra${compras.length===1?"":"s"} em curso`}/>
-        <MetricCard label="Quita neste mês" icon="🎉"
-          value={fmtBRL(liberaNoMes)} accent={liberaNoMes>0?"green":"none"}
-          sub={liberaNoMes>0?`libera por mês a partir de ${mesLabelCurto(mesProximo(mesRef))}`:"nada termina agora"}/>
-      </div>
-
-      {terminando.length>0&&(
-        <div style={{...card,background:C.green50,border:`1px solid ${C.green100}`}}>
-          <div style={{fontSize:"var(--fs-body)",fontWeight:600,color:C.green600,marginBottom:8}}>
-            🎉 Termina em {mesLabel(mesRef)}
-          </div>
-          {terminando.map(c=>(
-            <div key={c.chave} style={{display:"flex",justifyContent:"space-between",gap:10,
-              fontSize:"var(--fs-small)",color:C.green600,padding:"4px 0",flexWrap:"wrap"}}>
-              <span>{c.nome} <span style={{opacity:0.6}}>· última de {c.parcelaTotal}</span></span>
-              <strong style={{fontVariantNumeric:"tabular-nums"}}>{fmtBRL(c.valorParcela)}/mês</strong>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div style={card}>
-        <SectionLabel>Comprometido por mês</SectionLabel>
-        <p style={{fontSize:"var(--fs-meta)",color:C.textMuted,margin:"0 0 12px",lineHeight:1.6}}>
-          Só compras parceladas. Barra listrada é projeção — a parcela ainda não
-          apareceu na fatura, mas vai. Clique num mês para ver o detalhe.
-        </p>
-        {mesesComAlgo.length===0
-          ?<EmptyState icon="📅">Nada comprometido nos próximos meses.</EmptyState>
-          :mesesComAlgo.map(m=>{
-            const pctReal=((m.total-m.projetado)/pico)*100;
-            const pctProj=(m.projetado/pico)*100;
-            return(
-              <button key={m.mesRef} className="gf-btn" onClick={()=>onVerMes(m)}
-                style={{display:"block",width:"100%",textAlign:"left",background:"transparent",
-                  border:"none",borderRadius:8,padding:"6px 4px",cursor:"pointer"}}>
-                <div style={{display:"flex",justifyContent:"space-between",fontSize:"var(--fs-small)",marginBottom:4}}>
-                  <span style={{color:m.mesRef===mesRef?C.blue600:C.textDim,
-                    fontWeight:m.mesRef===mesRef?700:500}}>
-                    {mesLabelCurto(m.mesRef)}
-                    <span style={{color:C.textMuted,fontWeight:400,marginLeft:6}}>{m.qtd}×</span>
-                  </span>
-                  <strong style={{color:C.text,fontVariantNumeric:"tabular-nums"}}>{fmtBRL(m.total)}</strong>
-                </div>
-                <div style={{display:"flex",height:8,borderRadius:4,overflow:"hidden",background:C.surfaceAlt}}>
-                  <div style={{width:`${pctReal}%`,background:C.blue600}}/>
-                  <div style={{width:`${pctProj}%`,backgroundColor:C.blue100,
-                    backgroundImage:`repeating-linear-gradient(45deg,transparent,transparent 3px,${C.blue600}55 3px,${C.blue600}55 6px)`}}/>
-                </div>
-              </button>
-            );
-          })}
-      </div>
-
-      <div style={card}>
-        <SectionLabel>Compras em andamento</SectionLabel>
-        {isMobile?(
-          <>
-            <BarraOrdenacao cols={COLS_COMPRAS} sort={sort} definir={definirSort}/>
-            <div className="grid grid-cols-1 gap-2">
-              {comprasOrd.map(c=><CardCompra key={c.chave} c={c}/>)}
-            </div>
-          </>
-        ):(
-        <div style={{overflowX:"auto"}}>
-          <table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:640}}>
-            <Thead cols={COLS_COMPRAS} sort={sort} toggle={toggleSort}/>
-            <tbody>{comprasOrd.map(c=>(
-              <tr key={c.chave}>
-                <td style={{...td,maxWidth:180}}>
-                  <div style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}
-                    title={c.nome}>{c.nome}</div>
-                </td>
-                {/* A obs é o que você escreveu na fatura — costuma ser o nome
-                    de verdade da compra, já que a descrição do banco é cifrada. */}
-                <td style={{...td,maxWidth:150,color:c.obs?C.text:C.textMuted}}>
-                  <div style={{whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}
-                    title={c.obs||""}>{c.obs||"—"}</div>
-                </td>
-                <td style={{...td,color:C.textDim,whiteSpace:"nowrap"}}>{c.cartao}</td>
-                <td style={td}>
-                  {c.dono
-                    ?<span style={{color:c.dono==="Luanna"?C.purple600:c.dono==="Caulin"?C.teal600:C.textDim}}>{c.dono}</span>
-                    :<span style={{color:C.amber600}}>—</span>}
-                </td>
-                <td style={{...td,color:C.textDim,fontVariantNumeric:"tabular-nums"}}>
-                  {String(c.proximaNum).padStart(2,"0")}/{String(c.parcelaTotal).padStart(2,"0")}
-                </td>
-                <td style={{...td,fontVariantNumeric:"tabular-nums"}}>{fmtBRL(c.valorParcela)}</td>
-                <td style={{...td,color:C.textDim}}>{c.restantes}×</td>
-                <td style={{...td,fontWeight:600,fontVariantNumeric:"tabular-nums"}}>{fmtBRL(c.falta)}</td>
-                <td style={{...td,whiteSpace:"nowrap"}}>
-                  {c.terminaEsteMes
-                    ?<Badge color="ok">{mesLabelCurto(c.mesFinal)}</Badge>
-                    :<span style={{color:C.textDim}}>{mesLabelCurto(c.mesFinal)}</span>}
-                </td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 /**
  * Configurações — fica fora das abas de trabalho de propósito.
@@ -2980,6 +2777,172 @@ function TelaPlano({mesRef,plano,serie,metas,onIr}){
               </table>
             </details>
           </>}
+      </div>
+    </div>
+  );
+}
+
+// As duas camadas do compromisso futuro. Par validado no dataviz (dark,
+// superfície #171A20): magenta para o que se repete, azul para o que acaba.
+const COR_REC="#e24d8b", COR_PAR="#338ced";
+
+/**
+ * Futuro: "o que vem pela frente?". Em largura cheia, quanto dos próximos 12
+ * meses já está comprometido; embaixo, de onde vem isso: os recorrentes (a
+ * base que se repete) e as parcelas (que vão acabando). Depois, a reserva.
+ *
+ * Tudo na parte do Caulin, como as outras telas.
+ */
+function TelaFuturo(pp){
+  const{mesRef,futuros,recorrentes,encerrados,compras,renda,metaReserva,onEncerrar,onVerMes,onIr}=pp;
+  const max=Math.max(1,...futuros.map(f=>f.total));
+  const prim=futuros[0];
+  const ativo=r=>!(encerrados[r.chave]&&encerrados[r.chave]<=mesProximo(mesRef));
+  const totRec=recorrentes.filter(ativo).reduce((a,r)=>a+r.valor,0);
+  const secoes=[
+    {titulo:"No cartão · assinaturas e seguros",itens:recorrentes.filter(r=>r.origem==="CARTAO"),sub:"Subtotal no cartão"},
+    {titulo:"Contas fixas",itens:recorrentes.filter(r=>r.origem==="CONTA"),sub:"Subtotal em contas"},
+  ].filter(x=>x.itens.length);
+  const linhaRec=r=>{
+    const fim=encerrados[r.chave];
+    const on=ativo(r);
+    return(
+      <div key={r.chave} className={cn("flex items-center gap-2.5 border-b border-gf-border-soft py-2",!on&&"opacity-60")}>
+        <PontoCor cor={COR_GRUPO[r.grupo]||C.textMuted}/>
+        <div className="min-w-0 flex-1">
+          <div className={cn("truncate text-body",!on&&"line-through")}>{r.texto||"(sem descrição)"}</div>
+          <div className="truncate text-meta text-gf-text-dim">
+            {[r.categoria||"sem categoria",participantes(r.dono).length>1?`dividido ${rotuloRateio(r.dono)}`:"",
+              fim?`encerrado a partir de ${mesLabelCurto(fim)}`:""].filter(Boolean).join(" · ")}
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="text-body tabular-nums"><b>{fmtBRL(r.valor)}</b><span className="text-meta text-gf-text-dim">/mês</span></div>
+          <div className="text-meta text-gf-text-muted tabular-nums">{fmtBRL0(r.valor*12)} por ano</div>
+        </div>
+        <button onClick={()=>onEncerrar(r,fim?"":mesProximo(mesRef))}
+          title={fim?"Voltar a projetar nos próximos meses":"Cancelei: parar de projetar a partir do mês que vem"}
+          className="gf-btn shrink-0 rounded-lg border border-gf-border px-2.5 py-1 text-small text-gf-text-dim hover:border-gf-teal-100 hover:text-gf-text">
+          {fim?"Desfazer":"Encerrar"}
+        </button>
+      </div>
+    );
+  };
+  const parc=parcelasDaPessoa(compras,CASAL[0]);
+
+  return(
+    <div className="flex flex-col gap-3.5">
+      <div className={CARTAO_E2}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Rotulo className="flex-1">Já comprometido nos próximos meses · a sua parte</Rotulo>
+          <span className="flex items-center gap-3 text-meta text-gf-text-dim">
+            <span className="inline-flex items-center gap-1.5"><PontoCor cor={COR_REC}/>Recorrentes</span>
+            <span className="inline-flex items-center gap-1.5"><PontoCor cor={COR_PAR}/>Parcelas</span>
+          </span>
+        </div>
+        <div className="mt-3 grid h-[150px] grid-cols-12 items-end gap-1">
+          {futuros.map(f=>(
+            <button key={f.mesRef} onClick={()=>onVerMes(f.mesRef)} disabled={!f.qtdParcelas}
+              title={`${mesLabel(f.mesRef)}: ${fmtBRL(f.total)} · recorrentes ${fmtBRL(f.rec)} · parcelas ${fmtBRL(f.par)} (${f.qtdParcelas})`}
+              className="gf-btn flex h-full flex-col items-center justify-end gap-0.5 rounded disabled:cursor-default">
+              {f.par>0&&<div className="w-[70%] rounded-t" style={{height:f.par/max*100+"%",background:COR_PAR}}/>}
+              {f.rec>0&&<div className={cn("w-[70%]",f.par>0?"":"rounded-t")} style={{height:f.rec/max*100+"%",background:COR_REC}}/>}
+            </button>
+          ))}
+        </div>
+        <div className="mt-1 grid grid-cols-12 gap-1">
+          {futuros.map(f=><div key={f.mesRef} className="text-center text-micro text-gf-text-muted">{mesLabelCurto(f.mesRef).slice(0,3).toLowerCase()}</div>)}
+        </div>
+        {prim&&(
+          <p className="mt-2.5 mb-0 text-small leading-relaxed text-gf-text-dim">
+            Em {mesLabelCurto(prim.mesRef)} já estão comprometidos <b className="text-gf-text tabular-nums">{fmtBRL0(prim.total)}</b> antes
+            de qualquer compra nova: {fmtBRL0(prim.rec)} de recorrentes e {fmtBRL0(prim.par)} de parcelas
+            {renda>0?<> ({pctBR(prim.total/renda*100)} da renda deste mês)</>:null}. Clique num mês para ver as parcelas dele.
+          </p>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-2">
+        <div className={CARTAO_E2}>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <Rotulo className="flex-1">Gastos recorrentes</Rotulo>
+            <span className="text-small text-gf-text-dim tabular-nums">
+              <b className="text-gf-text">{fmtBRL0(totRec)}</b>/mês · {fmtBRL0(totRec*12)} por ano
+            </span>
+          </div>
+          {secoes.length===0&&(
+            <p className="mt-2 mb-0 text-small text-gf-text-dim">
+              Nada recorrente neste mês. Recorrente é a compra do cartão classificada como RECORRENTE e a
+              conta lançada como DESPESA FIXA.
+            </p>
+          )}
+          {secoes.map(sec=>(
+            <div key={sec.titulo}>
+              <Rotulo className="mt-3.5">{sec.titulo}</Rotulo>
+              {sec.itens.map(linhaRec)}
+              <div className="flex items-center py-1.5 text-small">
+                <span className="flex-1 text-gf-text-dim">{sec.sub}</span>
+                <b className="tabular-nums">{fmtBRL(sec.itens.filter(ativo).reduce((a,r)=>a+r.valor,0))}/mês</b>
+              </div>
+            </div>
+          ))}
+          <p className="mt-2 mb-0 text-micro text-gf-text-muted">
+            Encerrar não apaga nada: o item só deixa de ser projetado a partir do mês que vem.
+          </p>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-3.5">
+          <div className={CARTAO_E2}>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <Rotulo className="flex-1">Compras parceladas</Rotulo>
+              <span className="text-small text-gf-text-dim tabular-nums">
+                faltam <b className="text-gf-text">{fmtBRL0(parc.reduce((a,c)=>a+c.faltaParte,0))}</b>
+              </span>
+            </div>
+            {parc.length===0&&<p className="mt-2 mb-0 text-small text-gf-text-dim">Nenhuma compra parcelada em curso.</p>}
+            {parc.map(c=>(
+              <div key={c.chave} className="flex items-center gap-3 border-b border-gf-border-soft py-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-body">
+                    <span className="truncate">{c.nome}</span>
+                    <span className="shrink-0 rounded bg-gf-surface-alt px-1.5 text-micro text-gf-text-dim tabular-nums">
+                      {String(c.proximaNum).padStart(2,"0")}/{String(c.parcelaTotal).padStart(2,"0")}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 max-w-[220px]"><Trilho pct={c.pagas/c.parcelaTotal*100} cor={C.blue600}/></div>
+                </div>
+                <div className="shrink-0 text-right">
+                  {c.semDono
+                    ?<div className="inline-flex items-center gap-1 text-meta font-semibold text-gf-amber-600"><TriangleAlert className="size-3.5"/>sem dono</div>
+                    :<div className="text-body tabular-nums"><b>{fmtBRL(c.parte)}</b><span className="text-meta text-gf-text-dim">/mês</span></div>}
+                  <div className="text-meta text-gf-text-dim">
+                    {c.restantes<=1?"última parcela":`termina em ${mesLabelCurto(c.mesFinal)} · faltam ${fmtBRL0(c.semDono?c.falta:c.faltaParte)}`}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className={CARTAO_E2}>
+            <Rotulo>Reserva</Rotulo>
+            {metaReserva!=null?(
+              <>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-title font-bold tabular-nums">{fmtBRL0(metaReserva)}</span>
+                  <span className="text-small text-gf-text-dim">de meta</span>
+                </div>
+                <p className="mt-1.5 mb-0 text-small text-gf-text-dim">
+                  O saldo e as caixas vão chegar sozinhos dos cofrinhos pelo Open Finance (em construção).
+                </p>
+              </>
+            ):(
+              <p className="mt-2 mb-0 text-small text-gf-text-dim">
+                Sem meta de reserva valendo neste mês.{" "}
+                <button onClick={()=>onIr("planoCad")} className="gf-btn rounded text-gf-teal-600">Ver o cadastro ›</button>
+              </p>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -4222,11 +4185,13 @@ export default function App(){
   // ── O mês contado: o que as telas Mês, Pagar e Futuro leem ────────────────
   const ck=calcChecklist();
   const progressoEU=progressoDaPessoa(secoesDaPessoa(ck,EU,mesRef),pagoDoMes);
-  // Encerrar um recorrente chega na fatia 6 (Futuro); até lá, nada encerrado.
-  const encerrados={};
+  const encerrados=encerradosDe(ajustes);
   const recorrentes=recorrentesDoMes({contas,cartao:baseCartao,dict,pessoa:EU});
+  const projFuturo=projetarParcelas(ofTransacoes,ajustes,dict,ofCartoes,mesRef,13);
   const futuros=compromissosFuturos({recorrentes,encerrados,pessoa:EU,mesRef,meses:12,
-    porMes:projetarParcelas(ofTransacoes,ajustes,dict,ofCartoes,mesRef,13).porMes});
+    porMes:projFuturo.porMes});
+  /** Encerrar (ou desfazer, com mês vazio) a projeção de um recorrente. */
+  const encerrarRecorrente=(r,mes)=>setAjuste("REC",r.chave,{mesRefOverride:mes});
   const hBanco=horasDesde(pluggyEm);
   const pendencias=pendenciasDoMes({
     erroSync,faturasPendentes,divergentes:divergentesBanco,
@@ -4523,15 +4488,11 @@ export default function App(){
           </PainelResponsivo>
         )}
 
-        {/* PARCELAS */}
         {tela==="futuro"&&(
-          temOF
-            ?<PainelParcelas proj={proj} mesRef={mesRef} isMobile={isMobile}
-               onVerMes={setParcelaMes}/>
-            :<div style={card}><EmptyState icon="📅">
-                As parcelas vêm do Open Finance, que ainda não foi configurado.
-                Veja docs/SETUP-PLUGGY.md.
-              </EmptyState></div>
+          <TelaFuturo mesRef={mesRef} futuros={futuros} recorrentes={recorrentes} encerrados={encerrados}
+            compras={proj.compras} renda={mesPlano.renda} metaReserva={mesPlano.metaReserva}
+            onEncerrar={encerrarRecorrente} onIr={irParaAlvo}
+            onVerMes={m=>{const pm=projFuturo.porMes.find(x=>x.mesRef===m); if(pm) setParcelaMes(pm);}}/>
         )}
 
         {/* CONFIGURAÇÕES */}

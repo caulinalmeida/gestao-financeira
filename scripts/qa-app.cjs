@@ -68,6 +68,7 @@ const alvos = [
   'function chaveRecorrente(', 'function recorrentesDoMes(', 'function compromissosFuturos(',
   'function pendenciasDoMes(',
   'function baseCartaoDoMes(', 'function mesesDaSerie(', 'function pontoDoPlano(', 'function proximaRegra(',
+  'function encerradosDe(', 'function parcelasDaPessoa(',
   'function unirLancamentos(', 'function ehRevisao(', 'function contaNoTotal(', 'function filtrarLancamentos(',
 ];
 const pedacos = [];
@@ -679,7 +680,6 @@ console.log('\n=== 14c. COLS_* × ACESSORES_* ===');
   const pares = [
     ['COLS_LANC', 'ACESSORES_LANC'],
     ['COLS_PARC_MES', 'ACESSORES_PARC_MES'],
-    ['COLS_COMPRAS', 'ACESSORES_COMPRAS'],
     ['COLS_METAS', 'ACESSORES_METAS'],
   ];
 
@@ -1458,6 +1458,34 @@ console.log('\n=== 26. Plano: base do cartão por mês, série e próxima regra 
   eq('entre duas vigências, a seguinte', ctx.proximaRegra(metas, '2027-02'), '2027-04');
   eq('depois da última: nenhuma', ctx.proximaRegra(metas, '2027-05'), null);
   eq('teto não conta como regra', ctx.proximaRegra([{ tipo: 'TETO', chave: 'X', mesInicio: '2027-01' }], '2026-12'), null);
+}
+
+// ── 27. Futuro: encerrar recorrente e parcelas da pessoa (UX 360, F6) ─────────
+console.log('\n=== 27. Futuro: recorrentes encerrados e parcelas ===');
+{
+  const aj = {
+    'REC:CARTAO|SEGURO': { tipo: 'REC', refId: 'CARTAO|SEGURO', mesRefOverride: '2027-02' },
+    'REC:CONTA|ACADEMIA': { tipo: 'REC', refId: 'CONTA|ACADEMIA', mesRefOverride: '' },
+    'TX:1': { tipo: 'TX', refId: '1', mesRefOverride: '2027-03', dono: 'Caulin' },
+    'CARTAO:a': { tipo: 'CARTAO', refId: 'a', apelido: 'Black' },
+  };
+  eq('só REC com mês vira encerramento', ctx.encerradosDe(aj), { 'CARTAO|SEGURO': '2027-02' });
+  eq('REC desfeito (mês vazio) não encerra', ctx.encerradosDe({ x: { tipo: 'REC', refId: 'k', mesRefOverride: '' } }), {});
+  eq('ajustes vazios', ctx.encerradosDe(undefined), {});
+  // Linha REC desfeita é vazia e sai da planilha; com mês, persiste.
+  eq('REC desfeito não ocupa linha', ctx.ajusteVazio({ tipo: 'REC', refId: 'k', mesRefOverride: '' }), true);
+  eq('REC encerrado ocupa linha', ctx.ajusteVazio({ tipo: 'REC', refId: 'k', mesRefOverride: '2027-02' }), false);
+  eq('REC volta da planilha igual', ctx.rowToAjuste(ctx.ajusteToRow({ tipo: 'REC', refId: 'CARTAO|SEGURO', mesRefOverride: '2027-02' })).mesRefOverride, '2027-02');
+
+  const compras = [
+    { chave: 'a', nome: 'TV', dono: 'Dividido', valorParcela: 200, restantes: 3, proximaNum: 8, parcelaTotal: 10, falta: 600 },
+    { chave: 'b', nome: 'Bolsa', dono: 'Luanna', valorParcela: 90, restantes: 2, proximaNum: 1, parcelaTotal: 2, falta: 180 },
+    { chave: 'c', nome: 'Loja', dono: '', valorParcela: 50, restantes: 1, proximaNum: 3, parcelaTotal: 3, falta: 50 },
+  ];
+  const pp = ctx.parcelasDaPessoa(compras, 'Caulin');
+  eq('compra só de outra pessoa sai; sem dono fica', pp.map(c => c.chave), ['a', 'c']);
+  eq('parte, falta da parte e pagas', [pp[0].parte, pp[0].faltaParte, pp[0].pagas], [100, 300, 7]);
+  eq('sem dono vem marcada', [pp[1].semDono, pp[1].parte], [true, 0]);
 }
 
 console.log('\n' + '='.repeat(52));
