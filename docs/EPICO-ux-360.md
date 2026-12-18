@@ -20,8 +20,18 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 |---|---|---|
 | M | Mockup HTML do app completo (antes de qualquer código) | ✅ 18/12 |
 | H1 | Modo local (dados reais, só em dev, sem gravar) e captura de telas | ✅ 18/12 |
-| H2 | Auditoria 360, checada item a item contra o app real | ⬜ |
-| H3+ | Implementação do mockup aprovado, uma história por vez | ⬜ |
+| H2 | Auditoria 360, checada item a item contra o app real | ➖ dispensada (o mockup aprovado é o alvo) |
+| F1 | Navegação por pergunta: barra lateral (desktop) e barra de baixo (celular) | 🧪 18/12 |
+| F2 | Mês: a tela inicial que conta a história do mês | ⬜ |
+| F3 | Pagar: o checklist reorganizado | ⬜ |
+| F4 | Lançamentos: uma lista só, com "Para revisar" no topo | ⬜ |
+| F5 | Plano: o mês contra a regra, os tetos e a evolução (é a H4 do E1) | ⬜ |
+| F6 | Futuro: recorrentes, parcelas e reserva | ⬜ |
+| F7 | Cadastros: o plano com vigências, categorias, pessoas, cartões e conexão | ⬜ |
+
+> **Como as fatias foram feitas (18/12):** o Caulin deu autonomia total para construir as sete
+> fatias em sequência, cada uma testada (QA, lint, build e prints do modo local com o dezembro real)
+> e commitada antes da próxima. Ele valida o conjunto quando voltar; **deploy e push só depois disso**.
 
 ### M: mockup do app completo
 - Fica fora do repositório: `Desktop/Projetos Pessoais/mockups-gestao-financeira/app-e2.html`.

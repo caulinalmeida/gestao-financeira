@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useSyncExternalStore } from "react";
-import { CreditCard, CalendarDays, Receipt, TrendingUp, CircleCheckBig,
-         Settings, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, X } from "lucide-react";
+import { CalendarDays, TrendingUp, CircleCheckBig, List, Target, SlidersHorizontal,
+         Check, TriangleAlert, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 
@@ -1053,36 +1053,108 @@ function useSort(){
  * chave no mapa de acessores) ou "" para a coluna de ações, que não ordena.
  */
 /**
- * Navegacao principal no mobile, fixada embaixo.
+ * As seções do app, organizadas por PERGUNTA e não por fonte de dado.
  *
- * A barra de abas no topo obrigava a esticar o polegar ate' o alto da tela, e
- * com 6 abas em 390px cada alvo ficava com ~36px de altura — abaixo dos 44px
- * que iOS e Android recomendam. Aqui cada item tem 56px e rotulo visivel, em
- * vez do emoji solto e sem legenda que o mobile mostrava antes.
- *
- * Recebe as abas ja' fatiadas (`TABS_MOBILE`) com o indice original em `idx`,
- * para `onTab` continuar falando o mesmo indice que o `tab` do App usa.
+ * Antes as abas eram Fatura, Parcelas, Contas, Investimentos, Checklist e
+ * Config: cada uma uma origem de dado, e "como está o meu mês?" não tinha casa.
+ * Cada seção agora diz a pergunta que responde (épico E2, mockup aprovado em
+ * 18/12). Cadastros fica fora da lista principal: é onde se configura, não
+ * onde se vive o mês.
  */
-function BottomNav({tabs,tab,onTab}){
+const SECOES=[
+  {id:"mes",   l:"Mês",         curto:"Mês",     q:"Como está o meu mês?",      Icon:CalendarDays},
+  {id:"pagar", l:"Pagar",       curto:"Pagar",   q:"O que falta pagar?",        Icon:CircleCheckBig},
+  {id:"lanc",  l:"Lançamentos", curto:"Lançam.", q:"Para onde foi o dinheiro?", Icon:List},
+  {id:"plano", l:"Plano",       curto:"Plano",   q:"Estou dentro do plano?",    Icon:Target},
+  {id:"futuro",l:"Futuro",      curto:"Futuro",  q:"O que vem pela frente?",    Icon:TrendingUp},
+];
+const CADASTROS={id:"cad",l:"Cadastros",q:"Plano, categorias, pessoas e cartões",Icon:SlidersHorizontal};
+const secaoDe=id=>SECOES.find(s=>s.id===id)||CADASTROS;
+
+/**
+ * Navegação no celular, fixada embaixo: as cinco perguntas. Cadastros vira o
+ * ícone da barra do topo, porque 6 alvos em 390px dão 65px cada.
+ *
+ * A barra de abas no topo obrigava a esticar o polegar até o alto da tela; aqui
+ * cada item tem 56px e rótulo visível.
+ */
+function BottomNav({tela,onTela,revisar}){
   return(
-    <nav aria-label="Navegacao principal"
+    <nav aria-label="Navegação principal"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-gf-border-soft bg-gf-surface/95 backdrop-blur-md md:hidden"
       style={{paddingBottom:"env(safe-area-inset-bottom)"}}>
       <div className="mx-auto grid max-w-lg grid-cols-5">
-        {tabs.map(t=>{
-          const ativo=tab===t.idx;
+        {SECOES.map(t=>{
+          const ativo=tela===t.id;
           return(
-            <button key={t.l} onClick={()=>onTab(t.idx)} title={t.l}
+            <button key={t.id} onClick={()=>onTela(t.id)} title={t.q}
               aria-current={ativo?"page":undefined}
-              className={cn("flex min-h-[56px] flex-col items-center justify-center gap-1 text-micro transition-colors",
+              className={cn("relative flex min-h-[56px] flex-col items-center justify-center gap-1 text-micro transition-colors",
                 ativo?"font-semibold text-gf-teal-600":"font-medium text-gf-text-muted active:text-gf-text-dim")}>
               <t.Icon className="size-[19px]" strokeWidth={ativo?2.4:1.7}/>
               <span className="leading-none">{t.curto}</span>
+              {t.id==="lanc"&&revisar>0&&(
+                <span className="absolute top-1.5 right-[22%] rounded-full bg-gf-amber-600 px-1.5 text-micro leading-4 font-bold text-[#241a03] tabular-nums">
+                  {revisar}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
     </nav>
+  );
+}
+
+/**
+ * Navegação no desktop: barra lateral, porque o uso principal é no desktop e
+ * cabe o rótulo E a pergunta de cada seção. Embaixo, uma linha de confiança
+ * (confere com o banco · atualizado há…) que leva para Cadastros › Conexão.
+ */
+function BarraLateral({tela,onTela,revisar,confianca,onConexao}){
+  const item=t=>{
+    const ativo=tela===t.id;
+    return(
+      <button key={t.id} onClick={()=>onTela(t.id)} aria-current={ativo?"page":undefined}
+        className={cn("gf-btn flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-body transition-colors",
+          ativo?"bg-gf-teal-50 font-semibold text-gf-teal-600":"text-gf-text-dim hover:bg-gf-surface-alt hover:text-gf-text")}>
+        <t.Icon className="size-[18px] shrink-0" strokeWidth={ativo?2.3:1.8}/>
+        <span className="min-w-0 flex-1">
+          <span className="block">{t.l}</span>
+          <span className={cn("block truncate text-micro font-normal",ativo?"text-gf-teal-600/75":"text-gf-text-muted")}>{t.q}</span>
+        </span>
+        {t.id==="lanc"&&revisar>0&&(
+          <span className="grid h-[18px] min-w-5 place-items-center rounded-full bg-gf-amber-50 px-1.5 text-micro font-bold text-gf-amber-600 tabular-nums">
+            {revisar}
+          </span>
+        )}
+      </button>
+    );
+  };
+  return(
+    <aside className="sticky top-0 hidden h-[100dvh] w-[236px] shrink-0 flex-col border-r border-gf-border-soft bg-gf-surface px-3 py-[18px] md:flex">
+      <div className="flex items-center gap-2.5 px-2 pb-[18px]">
+        <span className="grid size-[26px] place-items-center rounded-lg bg-gf-teal-50 text-small font-bold text-gf-teal-600">R$</span>
+        <div className="leading-tight">
+          <div className="text-strong font-bold text-gf-text">Gestão Financeira</div>
+          <div className="text-micro text-gf-text-muted">Caulin &amp; Luanna</div>
+        </div>
+      </div>
+      <nav aria-label="Navegação principal" className="flex flex-col gap-0.5">
+        {SECOES.map(item)}
+        <hr className="mx-1 my-2.5 border-gf-border-soft"/>
+        {item(CADASTROS)}
+      </nav>
+      {confianca&&(
+        <div className="mt-auto rounded-[10px] border border-gf-border-soft p-2.5 text-meta leading-relaxed text-gf-text-dim">
+          <div className={cn("flex items-center gap-1.5 font-semibold",confianca.ok?"text-gf-green-600":"text-gf-amber-600")}>
+            {confianca.ok?<Check className="size-3.5"/>:<TriangleAlert className="size-3.5"/>}{confianca.titulo}
+          </div>
+          {confianca.linhas.map(l=><div key={l}>{l}</div>)}
+          <button onClick={onConexao} className="gf-btn mt-1 rounded text-small text-gf-teal-600">Conexão ›</button>
+        </div>
+      )}
+    </aside>
   );
 }
 
@@ -2628,8 +2700,14 @@ function useMediaQuery(query){
 
 // ── Main App ──────────────────────────────────────────────────────────────────
 export default function App(){
-  // `?local&tab=4&mes=2026-12` abre direto numa tela e num mês (captura de telas).
-  const [tab,setTab]=useState(()=>Number(parametroLocal("tab"))||0);
+  // `?local&tela=pagar&mes=2026-12` abre direto numa seção e num mês (captura de telas).
+  const [tela,setTela]=useState(()=>{
+    const t=parametroLocal("tela");
+    return SECOES.some(x=>x.id===t)||t==="cad"?t:"mes";
+  });
+  // Lançamentos ainda mostra as três listas de hoje lado a lado; a lista única
+  // do mockup vem na fatia 4 do E2.
+  const [lancVista,setLancVista]=useState("fatura");
   const [faturaTab,setFaturaTab]=useState(0);
   // Sem cartão ainda: cai no mês do calendário e loadAllData corrige depois,
   // já com o dia de fechamento em mãos.
@@ -3209,21 +3287,6 @@ export default function App(){
   const mesesComDados=Object.keys(dadosMes);
   // Anos que têm dados + o ano do mês selecionado, para o seletor sempre poder voltar.
   const anosComDados=[...new Set([...mesesComDados.map(k=>mesPartes(k).ano),mesPartes(mesRef).ano])].filter(a=>!isNaN(a)).sort((a,b)=>b-a);
-  // `curto` e' o rotulo da barra inferior no mobile, onde cabem ~72px por item.
-  // Os emojis viraram icones de traço: em nav, emoji renderiza diferente em cada
-  // sistema (e colorido demais) e era o que mais deixava o app com cara amadora.
-  const TABS=[
-    {l:"Fatura",        curto:"Fatura",   Icon:CreditCard},
-    {l:"Parcelas",      curto:"Parcelas", Icon:CalendarDays},
-    {l:"Contas",        curto:"Contas",   Icon:Receipt},
-    {l:"Investimentos", curto:"Invest.",  Icon:TrendingUp},
-    {l:"Checklist",     curto:"Checklist",Icon:CircleCheckBig},
-    {l:"Config",        curto:"Ajustes",  Icon:Settings},
-  ];
-  // A barra inferior leva as 5 abas do dia a dia. Config nao cabe (6 alvos em
-  // 390px da' 65px cada) e vira engrenagem na topbar.
-  const TABS_MOBILE=TABS.slice(0,5).map((t,i)=>({...t,idx:i}));
-
   // Quantas transações carregadas casam com cada padrão do dicionário — mostra
   // na aba Config quais padrões estão pegando de fato.
   const usoDoDict={};
@@ -3257,6 +3320,23 @@ export default function App(){
   const salvarPessoas=lista=>{setPessoas(lista);syncPessoas(lista);};
   const salvarMetas=lista=>{setMetas(lista);syncMetas(lista);};
 
+  // Transações que o app não sabe de quem são: o contador da navegação e a
+  // lista "Para revisar". Mesma base do checklist (sem ignorada e sem
+  // pagamento), nas duas faturas do mês.
+  const paraRevisar=[...semPosted,...ofAbertaChecklist].filter(t=>t.isNew);
+
+  // A linha de confiança da barra lateral: posso acreditar nesses números?
+  const divergentesBanco=conciliacao.filter(c=>Math.abs(c.dif)>=0.01);
+  const confianca=!temOF?null:{
+    ok:!erroSync&&!faturasPendentes.length&&!divergentesBanco.length,
+    titulo:erroSync?"Erro no último sync"
+      :faturasPendentes.length?"Fatura incompleta"
+      :divergentesBanco.length?"Diferente do banco"
+      :conciliacao.length?"Confere com o banco":"Fatura ainda aberta",
+    linhas:[ultimoSync?`Sincronizado ${tempoRelativo(ultimoSync)}`:"Nunca sincronizado",
+      pluggyEm?`Banco lido ${tempoRelativo(pluggyEm)}`:null].filter(Boolean),
+  };
+
   // ── Tela de login ─────────────────────────────────────────────────────────
   if(authStatus!=="ok"){
     return(
@@ -3276,59 +3356,62 @@ export default function App(){
   }
 
   // ── App principal ─────────────────────────────────────────────────────────
+  const secao=secaoDe(tela);
+  const irPara=id=>{setTela(id);window.scrollTo(0,0);};
   return(
     <div style={{minHeight:"100vh",background:C.bg,fontFamily:"system-ui,sans-serif",color:C.text}}>
 
-      {/* Topbar */}
       {MODO_LOCAL&&(
         <div className="bg-gf-amber-50 px-3 py-1 text-center text-meta font-bold text-gf-amber-600">
           MODO LOCAL · dados de docs/privado/snapshot.json · nada é gravado na planilha
         </div>
       )}
-      <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-2 border-b border-gf-border bg-gf-surface/95 px-3 backdrop-blur-md md:h-[58px] md:px-6">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-gf-teal-50 text-lead">📊</span>
-          {/* O titulo some no mobile: em 390px ele empurrava o seletor de mes. */}
-          <div className="hidden leading-tight md:block">
-            <div className="text-strong font-semibold text-gf-text">Gestão Financeira</div>
-            <div className="text-meta text-gf-text-muted">Caulin &amp; Luanna</div>
-          </div>
-          {syncStatus&&(
-            // syncFalhou cobre "erro ao..." e as mensagens com ⚠️. Antes olhava so'
-            // o prefixo "erro" e uma falha de gravação aparecia em verde.
-            <span className={cn("truncate rounded-full border px-2.5 py-[3px] text-meta",
-              syncFalhou
-                ?"border-gf-red-100 bg-gf-red-50 text-gf-red-600"
-                :"border-gf-teal-100 bg-gf-teal-50 text-gf-teal-600")}>{syncStatus}</span>
-          )}
+      <div className="flex">
+      <BarraLateral tela={tela} onTela={irPara} revisar={paraRevisar.length}
+        confianca={confianca} onConexao={()=>irPara("cad")}/>
+      <div className="min-w-0 flex-1">
+      {/* Topo: no desktop, a seção e a pergunta que ela responde; no celular, a
+          marca. Nos dois, o mês e o estado da gravação. */}
+      <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-gf-border-soft bg-gf-surface/95 px-3 backdrop-blur-md md:h-[68px] md:border-gf-border-soft md:bg-gf-bg/95 md:px-8">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-gf-teal-50 text-small font-bold text-gf-teal-600 md:hidden">R$</span>
+        <div className="hidden min-w-0 leading-tight md:block">
+          <div className="text-lead font-bold text-gf-text">{secao.l}</div>
+          <div className="truncate text-small text-gf-text-dim">{secao.q}</div>
         </div>
+        {syncStatus&&(
+          // syncFalhou cobre "erro ao..." e as mensagens com ⚠️. Antes olhava so'
+          // o prefixo "erro" e uma falha de gravação aparecia em verde.
+          <span className={cn("min-w-0 truncate rounded-full border px-2.5 py-[3px] text-meta",
+            syncFalhou
+              ?"border-gf-red-100 bg-gf-red-50 text-gf-red-600"
+              :"border-gf-teal-100 bg-gf-teal-50 text-gf-teal-600")}>{syncStatus}</span>
+        )}
+        <span className="flex-1"/>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {/* Seletor de mês: setas + rótulo clicável (substitui as 12 pílulas fixas) */}
-          <div className="flex items-center rounded-xl border border-gf-border bg-gf-surface-alt p-0.5">
-            <button className="gf-btn grid size-8 place-items-center rounded-lg text-gf-text-dim"
-              title="Mês anterior" aria-label="Mês anterior" onClick={()=>setMesRef(mesAnterior(mesRef))}>
-              <ChevronLeft className="size-4"/>
-            </button>
-            <button className="gf-btn min-w-[92px] rounded-lg px-1 py-1.5 text-body font-semibold tracking-wide text-gf-text"
-              onClick={()=>setShowMeses(true)} title="Escolher mês">
-              {isMobile?mesLabelCurto(mesRef):mesLabel(mesRef)}
-            </button>
-            <button className="gf-btn grid size-8 place-items-center rounded-lg text-gf-text-dim"
-              title="Próximo mês" aria-label="Próximo mês" onClick={()=>setMesRef(mesProximo(mesRef))}>
-              <ChevronRight className="size-4"/>
-            </button>
-          </div>
-
-          {/* Config sai da barra inferior (nao cabia a 6ª aba) e vira engrenagem. */}
-          <button onClick={()=>setTab(5)} title="Configurações" aria-label="Configurações"
-            className={cn("gf-btn grid size-9 shrink-0 place-items-center rounded-xl border md:hidden",
-              tab===5
-                ?"border-gf-teal-100 bg-gf-teal-50 text-gf-teal-600"
-                :"border-gf-border bg-gf-surface-alt text-gf-text-dim")}>
-            <Settings className="size-[18px]"/>
+        {/* Seletor de mês: setas + rótulo clicável (substitui as 12 pílulas fixas) */}
+        <div className="flex shrink-0 items-center rounded-xl border border-gf-border bg-gf-surface p-0.5">
+          <button className="gf-btn grid size-8 place-items-center rounded-lg text-gf-text-dim"
+            title="Mês anterior" aria-label="Mês anterior" onClick={()=>setMesRef(mesAnterior(mesRef))}>
+            <ChevronLeft className="size-4"/>
+          </button>
+          <button className="gf-btn min-w-[92px] rounded-lg px-1 py-1.5 text-body font-semibold tracking-wide text-gf-text md:min-w-[150px]"
+            onClick={()=>setShowMeses(true)} title="Escolher mês">
+            {isMobile?mesLabelCurto(mesRef):mesLabel(mesRef)}
+          </button>
+          <button className="gf-btn grid size-8 place-items-center rounded-lg text-gf-text-dim"
+            title="Próximo mês" aria-label="Próximo mês" onClick={()=>setMesRef(mesProximo(mesRef))}>
+            <ChevronRight className="size-4"/>
           </button>
         </div>
+
+        {/* Cadastros não cabe na barra de baixo (6 alvos em 390px) e vira ícone. */}
+        <button onClick={()=>irPara("cad")} title="Cadastros" aria-label="Cadastros"
+          className={cn("gf-btn grid size-9 shrink-0 place-items-center rounded-xl border md:hidden",
+            tela==="cad"
+              ?"border-gf-teal-100 bg-gf-teal-50 text-gf-teal-600"
+              :"border-gf-border bg-gf-surface-alt text-gf-text-dim")}>
+          <SlidersHorizontal className="size-[18px]"/>
+        </button>
       </header>
 
       {showMeses&&(
@@ -3455,23 +3538,34 @@ export default function App(){
 
       {/* O padding inferior no mobile precisa vencer a barra fixa (56px) mais a
           safe area do iPhone, senao a ultima linha de cada tela fica embaixo dela. */}
-      <div className="mx-auto max-w-[1160px] px-3 pt-4 pb-[calc(env(safe-area-inset-bottom)+84px)] md:px-4 md:pt-6 md:pb-10">
+      <div className="mx-auto max-w-[1160px] px-3 pt-4 pb-[calc(env(safe-area-inset-bottom)+84px)] md:px-8 md:pt-4 md:pb-10">
 
-        {/* Nav tabs — so' no desktop; no mobile a navegação vive na barra inferior */}
-        <div className="mb-5 hidden gap-1 rounded-xl border border-gf-border-soft bg-gf-surface p-1 md:flex">
-          {TABS.map((t,i)=>(
-            <button key={t.l} onClick={()=>setTab(i)}
-              className={cn("gf-btn flex flex-1 items-center justify-center gap-1.5 rounded-lg px-1 py-2.5 text-body transition-colors",
-                tab===i
-                  ?"bg-gf-teal-50 font-bold text-gf-teal-600"
-                  :"font-medium text-gf-text-dim")}>
-              <t.Icon className="size-4" strokeWidth={tab===i?2.3:1.8}/>{t.l}
-            </button>
-          ))}
+        {/* No celular o topo não tem espaço para o título: ele vem aqui. */}
+        <div className="mb-3 leading-tight md:hidden">
+          <div className="text-lead font-bold text-gf-text">{secao.l}</div>
+          <div className="text-small text-gf-text-dim">{secao.q}</div>
         </div>
 
+        {/* Mês e Plano chegam nas fatias 2 e 5 do E2. */}
+        {(tela==="mes"||tela==="plano")&&(
+          <div style={card}><EmptyState icon="🚧">Em construção.</EmptyState></div>
+        )}
+
+        {/* LANÇAMENTOS — por enquanto, as três listas de hoje lado a lado. */}
+        {tela==="lanc"&&(
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {[["fatura","Fatura do cartão"],["contas","Contas e renda"],["invest","Investimentos"]].map(([k,l])=>(
+              <button key={k} onClick={()=>setLancVista(k)} aria-pressed={lancVista===k}
+                className={cn("gf-btn min-h-9 rounded-full border px-3.5 text-small",
+                  lancVista===k
+                    ?"border-gf-teal-100 bg-gf-teal-50 font-semibold text-gf-teal-600"
+                    :"border-gf-border text-gf-text-dim")}>{l}</button>
+            ))}
+          </div>
+        )}
+
         {/* FATURA */}
-        {tab===0&&(
+        {tela==="lanc"&&lancVista==="fatura"&&(
           <div>
             <BarraOpenFinance
               temOF={temOF} ultimoSync={ultimoSync} pluggyEm={pluggyEm} erroSync={erroSync}
@@ -3604,7 +3698,7 @@ export default function App(){
         )}
 
         {/* PARCELAS */}
-        {tab===1&&(
+        {tela==="futuro"&&(
           temOF
             ?<PainelParcelas proj={proj} mesRef={mesRef} isMobile={isMobile}
                onVerMes={setParcelaMes}/>
@@ -3615,7 +3709,7 @@ export default function App(){
         )}
 
         {/* CONTAS */}
-        {tab===2&&(
+        {tela==="lanc"&&lancVista==="contas"&&(
           <div style={card}>
             <CabecalhoTela titulo="Contas e renda" sub={mesLabel(mesRef)}>
               <Btn small onClick={()=>setShowCopy(true)}>📋 Copiar mês anterior</Btn>
@@ -3671,7 +3765,7 @@ export default function App(){
         )}
 
         {/* INVESTIMENTOS */}
-        {tab===3&&(
+        {tela==="lanc"&&lancVista==="invest"&&(
           <div style={card}>
             <CabecalhoTela titulo="Investimentos" sub={mesLabel(mesRef)}>
               <Btn small onClick={()=>setShowCopy(true)}>📋 Copiar mês anterior</Btn>
@@ -3722,7 +3816,7 @@ export default function App(){
         )}
 
         {/* CONFIGURAÇÕES */}
-        {tab===5&&(
+        {tela==="cad"&&(
           <PainelConfig dict={dict} onDict={salvarDict}
             pessoas={pessoas} onPessoas={salvarPessoas}
             usoDoDict={usoDoDict} isMobile={isMobile}
@@ -3731,7 +3825,7 @@ export default function App(){
         )}
 
         {/* CHECKLIST */}
-        {tab===4&&(()=>{
+        {tela==="pagar"&&(()=>{
           const{renda,fixas,variaveis,cartao,investimentos,saldo,
             contasList,invList,rendaList,cartaoList,totalFaturaCartoes,semDono,valorSemDono,
             aReceber,totalAReceber}=calcChecklist();
@@ -4068,7 +4162,7 @@ export default function App(){
 
               {semDono.length>0&&(
                 <button className="gf-btn mb-3 w-full rounded-xl border border-gf-amber-600/30 bg-gf-amber-600/10 p-3.5 text-left"
-                  onClick={()=>{setTab(0);setFaturaTab(1);}}>
+                  onClick={()=>{irPara("lanc");setLancVista("fatura");setFaturaTab(1);}}>
                   <div className="text-body font-semibold text-gf-amber-600">
                     ⚠️ {semDono.length} lançamento{semDono.length===1?"":"s"} sem dono ·{" "}
                     {fmtBRL(valorSemDono)} fora da conta
@@ -4159,7 +4253,10 @@ export default function App(){
         })()}
       </div>
 
-      <BottomNav tabs={TABS_MOBILE} tab={tab} onTab={setTab}/>
+      </div>
+      </div>
+
+      <BottomNav tela={tela} onTela={irPara} revisar={paraRevisar.length}/>
     </div>
   );
 }

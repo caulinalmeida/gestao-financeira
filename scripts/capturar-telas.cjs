@@ -1,5 +1,5 @@
 /**
- * Fotografa todas as telas do app no MODO LOCAL, em desktop e celular.
+ * Fotografa todas as seções do app no MODO LOCAL, em desktop e celular.
  *
  *   npm run dev                                   (em outro terminal)
  *   node scripts/capturar-telas.cjs [rodada] [mes]
@@ -28,8 +28,8 @@ const NAVEGADORES = [
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ];
-// A ordem é a das abas no App (TABS): o índice vai no parâmetro `tab`.
-const TELAS = ['fatura', 'parcelas', 'contas', 'investimentos', 'checklist', 'config'];
+// As seções do App (SECOES + Cadastros); o id vai no parâmetro `tela`.
+const TELAS = ['mes', 'pagar', 'lanc', 'plano', 'futuro', 'cad'];
 const TAMANHOS = [
   { nome: 'desktop', w: 1440, h: 900 },
   { nome: 'desktop-inteira', w: 1440, h: 900, inteira: true },
@@ -82,11 +82,14 @@ async function abrirNavegador(exe) {
   throw new Error('O navegador não abriu a porta de depuração.');
 }
 
-/** Espera o app terminar de carregar: o snapshot chegou e "carregando" sumiu. */
+/**
+ * Espera o app terminar de carregar. O sinal é o "salvo ✓" que o loadAllData
+ * mostra ao fim da leitura: contar texto na tela falhava em seção curta.
+ */
 async function esperarApp(cdp) {
   for (let i = 0; i < 75; i++) {
     const pronto = await cdp.avaliar(
-      'document.readyState==="complete" && document.body.innerText.length>300' +
+      'document.readyState==="complete" && document.body.innerText.includes("salvo ✓")' +
       ' && !document.body.innerText.includes("carregando")');
     if (pronto) { await dormir(700); return; }
     await dormir(200);
@@ -115,11 +118,11 @@ async function main() {
   try {
     await cdp.aberto();
     await cdp.send('Page.enable');
-    for (const [tab, tela] of TELAS.entries()) {
+    for (const tela of TELAS) {
       for (const t of TAMANHOS) {
         await cdp.send('Emulation.setDeviceMetricsOverride',
           { width: t.w, height: t.h, deviceScaleFactor: 1, mobile: !!t.mobile });
-        await cdp.send('Page.navigate', { url: `${BASE}?local&tab=${tab}${mes ? '&mes=' + mes : ''}` });
+        await cdp.send('Page.navigate', { url: `${BASE}?local&tela=${tela}${mes ? '&mes=' + mes : ''}` });
         await dormir(300);
         await esperarApp(cdp);
         if (t.inteira) {
