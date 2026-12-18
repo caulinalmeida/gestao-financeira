@@ -63,6 +63,10 @@ const alvos = [
   'function metasVigentes(', 'function avisosMetas(',
   // H3 (o mês contra o plano)
   'function calcMetas(',
+  // E2 (o mês contado)
+  'function fmtBRL0(', 'function rotuloRateio(', 'function secoesDaPessoa(', 'function progressoDaPessoa(',
+  'function chaveRecorrente(', 'function recorrentesDoMes(', 'function compromissosFuturos(',
+  'function pendenciasDoMes(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -1295,6 +1299,79 @@ console.log('\n=== 23. Modo local: nunca grava, nunca vai para produção ===');
     eq('aba ausente vira lista vazia, como a API', faixa(snap, 'NAO_EXISTE!A2:I'), []);
     eq('coluna de duas letras (AA)', faixa({ X: [Array.from({ length: 28 }, (_, i) => i)] }, 'X!AA2:AB'), [[26, 27]]);
   }
+}
+
+// ── 24. O mês contado (épico UX 360, F2) ─────────────────────────────────────
+// Fixtures inventadas e redondas. O que a tela Mês lê: progresso do checklist,
+// recorrentes, compromissos futuros e pendências.
+console.log('\n=== 24. O mês contado: progresso, recorrentes, futuro, pendências ===');
+{
+  const ck = {
+    invList: [{ descricao: 'Aporte', valor: 300, dono: 'Caulin' }],
+    contasList: [
+      { transacao: 'Aluguel', valor: 2000, dono: 'Dividido' },
+      { transacao: 'Academia', valor: 100, dono: 'Luanna' },
+    ],
+    totalFaturaCartoes: [{ nome: 'Itau', fixos: [{ nome: 'Netflix', valor: 40, dono: 'Dividido' }],
+      parcelados: [], variaveis: [{ nome: 'Posto', valor: 200, dono: 'Caulin' }, { nome: 'Show', valor: 90, dono: 'Caulin+Rafael' }] }],
+  };
+  const secs = ctx.secoesDaPessoa(ck, 'Caulin', '2027-03');
+  eq('seções na ordem do checklist', secs.map(x => x.titulo), ['Investimentos', 'Contas', 'Itau']);
+  eq('só o que é da pessoa, com a parte dela', secs[1].itens.map(i => [i.label, i.valor, i.sub || '']), [['Aluguel', 1000, '(÷2)']]);
+  eq('cartão vira grupos, cada um com a soma da parte', secs[2].itens.map(i => [i.label, i.valor]), [['Fixos', 20], ['Variáveis', 245]]);
+  const pagos = { [secs[0].itens[0].chave]: true, [secs[2].itens[0].chave]: true };
+  const pr = ctx.progressoDaPessoa(secs, pagos);
+  eq('progresso conta grupo do cartão como um item', [pr.total, pr.pagos, pr.pct], [4, 2, 50]);
+  eq('falta = o que não foi marcado', pr.falta, 1000 + 245);
+  eq('Luanna vê só o dela', ctx.secoesDaPessoa(ck, 'Luanna', '2027-03').flatMap(x => x.itens.map(i => i.label)), ['Aluguel', 'Academia', 'Fixos']);
+  eq('chave do grupo muda com o mês (não vaza para o mês seguinte)',
+    ctx.secoesDaPessoa(ck, 'Caulin', '2027-04')[2].itens[0].chave !== secs[2].itens[0].chave, true);
+
+  const cartao = [
+    { nome: 'NETFLIX.COM', valor: 40, dono: 'Dividido', parcelas: 'RECORRENTE' },
+    { nome: 'NETFLIX.COM', valor: 40, dono: 'Dividido', parcelas: 'RECORRENTE' },
+    { nome: 'SEGURO AUTO', valor: 180, dono: 'Caulin', parcelas: 'RECORRENTE' },
+    { nome: 'PAGAMENTO', valor: 900, dono: 'Caulin', parcelas: 'RECORRENTE', natureza: 'PAGAMENTO' },
+    { nome: 'SPOTIFY', valor: 20, dono: 'Caulin', parcelas: 'RECORRENTE', ignorada: true },
+    { nome: 'SEM DONO', valor: 50, dono: '', parcelas: 'RECORRENTE' },
+    { nome: 'POSTO', valor: 200, dono: 'Caulin', parcelas: 'VARIÁVEL' },
+  ];
+  const contas = [
+    { transacao: 'Aluguel', valor: '2000', dono: 'Dividido', tipo: 'DESPESA FIXA' },
+    { transacao: 'Salário', valor: '8000', dono: 'Caulin', tipo: 'RENDA' },
+    { transacao: 'Presente', valor: '150', dono: 'Caulin', tipo: 'DESPESA' },
+  ];
+  const rec = ctx.recorrentesDoMes({ contas, cartao, dict: [], pessoa: 'Caulin' });
+  eq('recorrentes: RECORRENTE do cartão + DESPESA FIXA, na parte da pessoa, do maior para o menor',
+    rec.map(r => [r.origem, r.texto, r.valor]), [['CONTA', 'Aluguel', 1000], ['CARTAO', 'SEGURO AUTO', 180], ['CARTAO', 'NETFLIX.COM', 40]]);
+  eq('a mesma cobrança duas vezes vira uma linha somada', rec.find(r => r.texto === 'NETFLIX.COM').valorCheio, 80);
+
+  const porMes = [
+    { mesRef: '2027-03', itens: [{ valor: 100, dono: 'Caulin' }] },
+    { mesRef: '2027-04', itens: [{ valor: 100, dono: 'Caulin' }, { valor: 60, dono: 'Dividido' }, { valor: 10, dono: '' }] },
+    { mesRef: '2027-05', itens: [{ valor: 60, dono: 'Dividido' }] },
+  ];
+  const fut = ctx.compromissosFuturos({ recorrentes: rec, porMes, encerrados: {}, pessoa: 'Caulin', mesRef: '2027-03', meses: 3 });
+  eq('futuro começa no mês seguinte', fut.map(f => f.mesRef), ['2027-04', '2027-05', '2027-06']);
+  eq('recorrente repete, parcela acaba', fut.map(f => [f.rec, f.par]), [[1220, 130], [1220, 30], [1220, 0]]);
+  eq('parcela sem dono não é de ninguém', fut[0].qtdParcelas, 2);
+  const enc = ctx.compromissosFuturos({ recorrentes: rec, porMes, pessoa: 'Caulin', mesRef: '2027-03', meses: 3,
+    encerrados: { [ctx.chaveRecorrente('CARTAO', 'SEGURO AUTO')]: '2027-05' } });
+  eq('encerrado sai a partir do mês de encerramento', enc.map(f => f.rec), [1220, 1040, 1040]);
+
+  const pend = ctx.pendenciasDoMes({
+    revisar: 2, semDonoValor: 50, erroSync: '',
+    estouros: [{ categoria: 'Comer fora', valor: 400, teto: 300 }],
+    semCategoria: { n: 1, valor: 75 },
+    aReceber: [{ nome: 'Rafael', total: 45, itens: [{ nome: 'Show' }] }],
+    faturasPendentes: [], divergentes: [], faturaAberta: false, bancoLido: '',
+  });
+  eq('pendências: erro antes de aviso antes de informação', pend.map(x => x.nivel), ['erro', 'aviso', 'aviso', 'info']);
+  eq('cada pendência diz onde se resolve', pend.map(x => x.ir), ['plano', 'lanc', 'categorias', 'pagar']);
+  eq('texto do estouro diz quanto passou', pend[0].detalhe, 'R$ 400,00 de R$ 300,00 · R$ 100,00 acima');
+  eq('mês sem nada: nenhuma pendência', ctx.pendenciasDoMes({ revisar: 0, semDonoValor: 0 }), []);
+  eq('sem dono sem transação nova ainda avisa', ctx.pendenciasDoMes({ revisar: 0, semDonoValor: 80 }).map(x => x.titulo), ['Lançamentos sem dono']);
+  eq('fmtBRL0 arredonda e marca negativo', [ctx.fmtBRL0(2976.48), ctx.fmtBRL0(-60)], ['R$ 2.976', '−R$ 60']);
 }
 
 console.log('\n' + '='.repeat(52));

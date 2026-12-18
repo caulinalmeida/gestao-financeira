@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useSyncExternalStore } from "react";
 import { CalendarDays, TrendingUp, CircleCheckBig, List, Target, SlidersHorizontal,
-         Check, TriangleAlert, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, X } from "lucide-react";
+         Check, TriangleAlert, Info, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 
@@ -608,6 +608,181 @@ function calcMetas(entrada){
     metaReserva:vig.metas.RESERVA??null,
     temPlano:Object.keys(vig.regra).length>0,
   };
+}
+
+// ── O mês contado (épico E2) ──────────────────────────────────────────────────
+// Funções puras que as telas Mês, Pagar e Futuro leem. Ficam fora do App para
+// o qa-app.cjs poder executá-las, e para cada número ter UMA origem só.
+
+/** Real sem centavos, para número grande de leitura rápida ("R$ 2.976"). */
+function fmtBRL0(v){
+  const n=Math.round(Number(v)||0);
+  return(n<0?"−":"")+"R$ "+Math.abs(n).toLocaleString("pt-BR");
+}
+
+/** "(÷2)" para quem divide a conta; nada para quem paga sozinho. */
+function rotuloRateio(dono){
+  const n=participantes(dono).length;
+  return n>1?`(÷${n})`:undefined;
+}
+
+/**
+ * As seções do checklist de uma pessoa: Investimentos → Contas → um bloco por
+ * cartão com Fixos, Parcelados e Variáveis agrupados.
+ *
+ * É a fonte ÚNICA das linhas E do progresso. Se saíssem de lugares diferentes,
+ * "8 de 12 pagos" poderia discordar do que está na tela — e agora o progresso
+ * aparece também na tela Mês. Recebe o que `calcChecklist` devolve.
+ *
+ * A chave do grupo leva o mês: sem ele, marcar "Fixos" em agosto deixava
+ * setembro já marcado ao trocar de mês.
+ */
+function secoesDaPessoa(ck,pessoa,mesRef){
+  const secs=[];
+  const meus=lista=>lista.filter(r=>valorDe(r.valor,r.dono,pessoa)>0);
+  const linha=(secao,r,label)=>({chave:chavePago(mesRef,secao,r),label,
+    valor:valorDe(r.valor,r.dono,pessoa),sub:rotuloRateio(r.dono)});
+
+  const inv=meus(ck.invList).map(r=>linha("INV",r,r.descricao||r.transacao));
+  if(inv.length) secs.push({titulo:"Investimentos",itens:inv});
+  const ct=meus(ck.contasList).map(r=>linha("CONTA",r,r.transacao));
+  if(ct.length) secs.push({titulo:"Contas",itens:ct});
+
+  ck.totalFaturaCartoes.forEach(({nome,fixos,parcelados,variaveis})=>{
+    const grupos=[
+      {slug:"fixos",label:"Fixos",rows:fixos},
+      {slug:"parc",label:"Parcelados",rows:parcelados},
+      {slug:"var",label:"Variáveis",rows:variaveis},
+    ].map(g=>{
+      const rows=meus(g.rows);
+      if(!rows.length) return null;
+      return{chave:chaveGrupo(mesRef,nome,pessoa,g.slug),label:g.label,cartao:nome,
+        valor:rows.reduce((a,r)=>a+valorDe(r.valor,r.dono,pessoa),0),rows};
+    }).filter(Boolean);
+    if(grupos.length) secs.push({titulo:nome,cartao:true,itens:grupos});
+  });
+  return secs;
+}
+
+/** Quantos itens já foram pagos e quanto falta, sobre as seções acima. */
+function progressoDaPessoa(secs,pagoDoMes){
+  const itens=secs.flatMap(s=>s.itens);
+  const pendentes=itens.filter(i=>!pagoDoMes[i.chave]);
+  const pagos=itens.length-pendentes.length;
+  return{total:itens.length,pagos,
+    falta:pendentes.reduce((a,i)=>a+i.valor,0),
+    valorTotal:itens.reduce((a,i)=>a+i.valor,0),
+    pct:itens.length?Math.round(pagos/itens.length*100):0};
+}
+
+/** Identidade de um gasto recorrente: a origem e o texto normalizado. */
+function chaveRecorrente(origem,texto){
+  return `${origem}|${normalize(texto)}`;
+}
+
+/**
+ * O que se paga todo mês sem pensar, na parte da pessoa: no cartão, o que está
+ * classificado como RECORRENTE (assinatura, seguro); nas contas, a DESPESA FIXA.
+ *
+ * É a base que a tela Futuro repete nos meses seguintes. A mesma coisa cobrada
+ * duas vezes no mês vira uma linha só, somada — senão a assinatura apareceria
+ * duplicada na lista.
+ */
+function recorrentesDoMes(entrada){
+  const{contas,cartao,dict,pessoa}=entrada;
+  const porChave={};
+  const add=(origem,r,texto,valorCheio)=>{
+    const v=valorDe(valorCheio,r.dono,pessoa);
+    if(!v) return;
+    const k=chaveRecorrente(origem,texto);
+    if(!porChave[k]){
+      const c=categoriaDe(texto,dict,r.obs);
+      porChave[k]={chave:k,origem,texto:String(texto||""),valor:0,valorCheio:0,dono:r.dono,
+        categoria:c.categoria,grupo:CATEGORIAS[c.categoria]||""};
+    }
+    porChave[k].valor+=v;
+    porChave[k].valorCheio+=valorCheio;
+  };
+  (cartao||[]).forEach(r=>{
+    if(r.ignorada||r.natureza==="PAGAMENTO"||!r.dono||r.parcelas!=="RECORRENTE") return;
+    add("CARTAO",r,r.nome,typeof r.valor==="number"?r.valor:parseBRL(r.valor));
+  });
+  (contas||[]).forEach(r=>{
+    if(r.tipo!=="DESPESA FIXA") return;
+    add("CONTA",r,r.transacao,parseBRL(r.valor));
+  });
+  return Object.values(porChave).sort((a,b)=>b.valor-a.valor);
+}
+
+/**
+ * Quanto dos próximos meses já está comprometido, na parte da pessoa:
+ * recorrentes (que se repetem até serem encerrados) + parcelas (que acabam).
+ *
+ *   porMes      — o `porMes` de projetarParcelas, com o mês-base incluído
+ *   encerrados  — {chave: "AAAA-MM"}: a partir desse mês o recorrente para de
+ *                 ser projetado (o usuário cancelou)
+ *
+ * Começa no mês SEGUINTE ao mês-base: o mês-base já é o mês corrente.
+ */
+function compromissosFuturos(entrada){
+  const{recorrentes,porMes,encerrados,pessoa,mesRef,meses}=entrada;
+  const out=[];
+  let m=mesRef;
+  for(let k=1;k<=meses;k++){
+    m=mesProximo(m);
+    const vale=recorrentes.filter(r=>!(encerrados&&encerrados[r.chave]&&m>=encerrados[r.chave]));
+    const doMes=(porMes||[]).find(p=>p.mesRef===m);
+    const parcelas=doMes?doMes.itens.filter(x=>valorDe(x.valor,x.dono,pessoa)>0):[];
+    const rec=vale.reduce((a,r)=>a+r.valor,0);
+    const par=parcelas.reduce((a,x)=>a+valorDe(x.valor,x.dono,pessoa),0);
+    out.push({mesRef:m,rec,par,total:rec+par,qtdParcelas:parcelas.length,qtdRecorrentes:vale.length});
+  }
+  return out;
+}
+
+/**
+ * Tudo o que pede atenção no mês, num lugar só. Antes estava espalhado: linha
+ * âmbar no meio da fatura, aviso na barra do Open Finance, cartão sem dono no
+ * checklist, teto estourado em lugar nenhum.
+ *
+ * Cada item diz para onde ir resolver (`ir`). Ordem: erro, aviso, informação.
+ */
+function pendenciasDoMes(e){
+  const out=[];
+  const p=(nivel,titulo,detalhe,ir,acao)=>out.push({nivel,titulo,detalhe,ir,acao});
+  const plural=(n,um,varios)=>n===1?um:varios;
+
+  if(e.erroSync) p("erro","O último sync deu erro",e.erroSync,"conexao","Ver");
+  (e.faturasPendentes||[]).forEach(c=>p("aviso",`Fatura do ${c.nome} incompleta`,
+    "Já fechou no banco e ainda não chegou pelo Open Finance: o total está menor que o real.","conexao","Ver"));
+  (e.divergentes||[]).forEach(c=>p("aviso",`${c.nome} diferente do banco`,
+    `Nós ${fmtBRL(c.nosso)} · banco ${fmtBRL(c.banco)}`,"lanc","Conferir"));
+  if(e.bancoLido) p("aviso",`O banco foi lido ${e.bancoLido}`,
+    "Compras mais novas que isso ainda não chegaram. Atualize pelo Meu Pluggy.","conexao","Ver");
+  if(e.revisar>0){
+    p("aviso",`${e.revisar} ${plural(e.revisar,"transação nova","transações novas")} para revisar`,
+      e.semDonoValor>0.005?`${fmtBRL(e.semDonoValor)} fora da conta até você dizer de quem é`
+        :"O app ainda não sabe de quem são","lanc","Revisar");
+  }else if(e.semDonoValor>0.005){
+    p("aviso","Lançamentos sem dono",`${fmtBRL(e.semDonoValor)} fora da conta`,"lanc","Revisar");
+  }
+  (e.estouros||[]).forEach(c=>p("erro",`${c.categoria} passou do teto`,
+    `${fmtBRL(c.valor)} de ${fmtBRL(c.teto)} · ${fmtBRL(c.valor-c.teto)} acima`,"plano","Ver"));
+  if(e.semCategoria&&e.semCategoria.n>0){
+    p("aviso",`${e.semCategoria.n} ${plural(e.semCategoria.n,"lançamento","lançamentos")} sem categoria`,
+      `${fmtBRL(e.semCategoria.valor)} fora da divisão do plano`,"categorias","Categorizar");
+  }
+  (e.aReceber||[]).forEach(x=>{
+    const nomes=x.itens.map(i=>i.nome||i.transacao||i.descricao).filter(Boolean);
+    p("info",`${fmtBRL(x.total)} a receber de ${x.nome}`,
+      nomes.slice(0,2).join(", ")+(nomes.length>2?"…":""),"pagar","Ver");
+  });
+  if(e.faturaAberta) p("info","A fatura do mês ainda não fechou",
+    "O cartão usa a fatura em aberto: os valores podem mudar até o fechamento.","lanc","Ver");
+
+  // sort é estável: dentro do mesmo nível, fica a ordem acima.
+  const ordem={erro:0,aviso:1,info:2};
+  return out.sort((a,b)=>ordem[a.nivel]-ordem[b.nivel]);
 }
 
 // ── Open Finance ──────────────────────────────────────────────────────────────
@@ -2527,6 +2702,243 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertur
  * Cada valor já vem dividido — quem recebe vê o que precisa pagar, não o total
  * do casal. O saldo é renda menos o que essa pessoa já marcou como pago.
  */
+// ── Telas do E2 ───────────────────────────────────────────────────────────────
+// Cores dos grupos do plano. NÃO são a paleta do app: o teal, o azul e o roxo
+// falham no daltonismo e já significam pessoa e status. Este trio passou nas
+// seis checagens do validador de paleta (dark, superfície #171A20, todos os
+// pares). Verde e vermelho ficam para status, sempre com ícone e texto.
+const COR_GRUPO={NEC:"#338ced",DES:"#e76624",INV:"#00a888"};
+
+const CARTAO_E2="min-w-0 rounded-[14px] border border-gf-border-soft bg-gf-surface p-3.5 md:px-[18px] md:py-4";
+
+function Rotulo({children,className}){
+  return <p className={cn("m-0 text-micro font-bold tracking-[0.07em] text-gf-text-muted uppercase",className)}>{children}</p>;
+}
+
+/** Cabeçalho de cartão: rótulo de um lado, atalho do outro. */
+function TopoCartao({rotulo,acao,onAcao}){
+  return(
+    <div className="flex items-center gap-2">
+      <Rotulo className="flex-1">{rotulo}</Rotulo>
+      {acao&&(
+        <button onClick={onAcao} className="gf-btn inline-flex items-center gap-0.5 rounded text-small text-gf-teal-600">
+          {acao}<ChevronRight className="size-3.5"/>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function PontoCor({cor,className}){
+  return <span className={cn("inline-block size-[9px] shrink-0 rounded-[3px]",className)} style={{background:cor}}/>;
+}
+
+/** Barra fina de progresso, com a cor do que ela mede. */
+function Trilho({pct,cor,alto}){
+  return(
+    <div className={cn("overflow-hidden rounded-full bg-gf-surface-alt",alto?"h-2":"h-1.5")}>
+      <div className="h-full rounded-full" style={{width:Math.max(0,Math.min(100,pct||0))+"%",background:cor}}/>
+    </div>
+  );
+}
+
+const pctBR=v=>v==null?"—":v.toLocaleString("pt-BR",{maximumFractionDigits:1})+"%";
+
+/** "dentro" / "R$ 120 acima" / "faltam R$ 300", com ícone: status nunca só por cor. */
+function StatusGrupo({g}){
+  if(g.pct==null) return <span className="text-meta text-gf-text-muted">sem renda lançada</span>;
+  if(g.meta==null) return <span className="text-meta text-gf-text-muted">sem meta</span>;
+  return(
+    <span className={cn("inline-flex items-center gap-1 text-meta font-semibold",g.ok?"text-gf-green-600":"text-gf-red-600")}>
+      {g.ok?<Check className="size-3.5"/>:<TriangleAlert className="size-3.5"/>}
+      {g.ok?"dentro":g.sentido==="piso"?`faltam ${fmtBRL0(g.limite-g.valor)}`:`${fmtBRL0(g.valor-g.limite)} acima`}
+    </span>
+  );
+}
+
+/**
+ * Mês: a tela inicial. Conta o mês em ordem — entrou, saiu, sobrou — e responde
+ * em seguida "estou no plano?", "o que falta pagar?", "tem algo errado?",
+ * "o que vem pela frente?" e "posso confiar nesses números?".
+ *
+ * Tudo na parte do Caulin (quem usa o app): é a mesma conta do `calcMetas`, e
+ * a Luanna recebe o resumo dela pelo WhatsApp, na tela Pagar.
+ */
+function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,onIr}){
+  const g=plano.grupos;
+  const base=Math.max(plano.renda,plano.total)||1;
+  const fat=v=>Math.max(0,v/base*100);
+  const semCat=plano.semCategoria.valor;
+  const faltaInv=g.INV.limite!=null?Math.max(0,g.INV.limite-g.INV.valor):0;
+  const prox=futuros.slice(0,4);
+  const iconeNivel={erro:"text-gf-red-600",aviso:"text-gf-amber-600",info:"text-gf-text-dim"};
+  return(
+    <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-3.5">
+
+        <div className={CARTAO_E2}>
+          <Rotulo className="mb-2">{mesLabel(mesRef)} · a sua parte</Rotulo>
+          <div className="flex flex-wrap items-end gap-x-3.5 gap-y-1.5">
+            <div className={cn("text-hero leading-none font-bold tracking-tight tabular-nums",
+              plano.sobra<0&&"text-gf-red-600")}>{fmtBRL0(plano.sobra)}</div>
+            <div className="pb-1 text-body text-gf-text-dim">
+              {plano.sobra>=0?"vai sobrar no fim do mês":"vai faltar no fim do mês"}
+            </div>
+          </div>
+          {plano.renda>0?(
+            <p className="mt-3 mb-3.5 text-body leading-relaxed text-gf-text-dim">
+              Entraram <b className="text-gf-text tabular-nums">{fmtBRL0(plano.renda)}</b>.
+              Saem <b className="text-gf-text tabular-nums">{fmtBRL0(plano.total)}</b>:{" "}
+              {fmtBRL0(g.NEC.valor)} em necessidades, {fmtBRL0(g.DES.valor)} em desejos
+              {" "}e {fmtBRL0(g.INV.valor)} investidos{semCat>0.005?<>, e {fmtBRL0(semCat)} ainda sem categoria</>:null}.
+            </p>
+          ):(
+            <p className="mt-3 mb-3.5 text-body text-gf-amber-600">
+              Nenhuma renda lançada neste mês: sem ela não dá para saber quanto sobra.
+            </p>
+          )}
+          <div className="flex h-3.5 gap-0.5 overflow-hidden rounded-md bg-gf-surface-alt" role="img"
+            aria-label="Divisão da renda entre necessidades, desejos, investimento e sobra">
+            {Object.keys(GRUPOS).map(k=>g[k].valor>0&&(
+              <div key={k} title={`${GRUPOS[k]}: ${fmtBRL(g[k].valor)} · ${pctBR(g[k].pct)} da renda`}
+                style={{width:fat(g[k].valor)+"%",background:COR_GRUPO[k]}}/>
+            ))}
+            {semCat>0.005&&<div title={`Sem categoria: ${fmtBRL(semCat)}`}
+              className="bg-gf-text-muted" style={{width:fat(semCat)+"%"}}/>}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-x-3.5 gap-y-1 text-meta text-gf-text-dim">
+            {Object.keys(GRUPOS).map(k=>(
+              <span key={k} className="inline-flex items-center gap-1.5">
+                <PontoCor cor={COR_GRUPO[k]}/>{GRUPOS[k]} <b className="text-gf-text tabular-nums">{pctBR(g[k].pct)}</b>
+              </span>
+            ))}
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block size-[9px] rounded-[3px] border border-gf-border bg-gf-surface-alt"/>
+              Sobra <b className="text-gf-text tabular-nums">{pctBR(plano.renda>0?plano.sobra/plano.renda*100:null)}</b>
+            </span>
+          </div>
+        </div>
+
+        <div className={CARTAO_E2}>
+          <TopoCartao rotulo="Estou no plano?" acao="Ver o plano" onAcao={()=>onIr("plano")}/>
+          {plano.temPlano?(
+            <>
+              <div className="mt-2.5 grid grid-cols-3 gap-2 md:gap-3.5">
+                {Object.keys(GRUPOS).map(k=>{
+                  const x=g[k];
+                  return(
+                    <div key={k} className="min-w-0 rounded-[11px] border border-gf-border-soft p-2.5 md:px-3">
+                      <div className="flex items-center gap-1.5 text-small text-gf-text-dim">
+                        <PontoCor cor={COR_GRUPO[k]}/><span className="truncate">{GRUPOS[k]}</span>
+                      </div>
+                      <div className="mt-1.5 mb-0.5 text-lead font-bold tabular-nums md:text-title">{pctBR(x.pct)}</div>
+                      <div className="text-meta text-gf-text-dim">
+                        {x.meta==null?"sem meta":`${x.sentido==="teto"?"até":"pelo menos"} ${x.meta}% da renda`}
+                      </div>
+                      <div className="mt-1.5"><StatusGrupo g={x}/></div>
+                    </div>
+                  );
+                })}
+              </div>
+              {faltaInv>0.5&&plano.sobra>faltaInv&&(
+                <p className="mt-3 mb-0 flex items-start gap-1.5 text-small text-gf-text-dim">
+                  <Info className="mt-0.5 size-3.5 shrink-0"/>
+                  <span>Da sobra, investir <b className="text-gf-text tabular-nums">{fmtBRL0(faltaInv)}</b> fecha o
+                  piso de investimento deste mês.</span>
+                </p>
+              )}
+            </>
+          ):(
+            <p className="mt-2.5 mb-0 text-small text-gf-text-dim">
+              Nenhuma regra cadastrada que valha em {mesLabel(mesRef).toLowerCase()}.{" "}
+              <button onClick={()=>onIr("planoCad")} className="gf-btn rounded text-gf-teal-600">Cadastrar o plano ›</button>
+            </p>
+          )}
+        </div>
+
+        <div className={CARTAO_E2}>
+          <TopoCartao rotulo="O que vem pela frente" acao="Recorrentes e parcelas" onAcao={()=>onIr("futuro")}/>
+          <div className="mt-2.5 grid grid-cols-2 gap-3 md:grid-cols-4">
+            {prox.map(p=>(
+              <div key={p.mesRef} className="min-w-0">
+                <div className="text-meta text-gf-text-dim">{mesLabelCurto(p.mesRef).toLowerCase()}</div>
+                <div className="mt-0.5 text-strong font-bold tabular-nums">{fmtBRL0(p.total)}</div>
+                <div className="text-micro text-gf-text-muted tabular-nums">
+                  {fmtBRL0(p.rec)} fixos · {fmtBRL0(p.par)} parcelas
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3.5">
+        <div className={CARTAO_E2}>
+          <TopoCartao rotulo="Falta pagar" acao="Abrir o checklist" onAcao={()=>onIr("pagar")}/>
+          {progresso.total===0
+            ?<p className="mt-2 mb-0 text-small text-gf-text-dim">Nada a pagar neste mês.</p>
+            :<>
+              <div className="mt-2 flex items-baseline gap-2.5">
+                <div className="text-title font-bold tabular-nums">{fmtBRL0(progresso.falta)}</div>
+                <div className="text-small text-gf-text-dim">{progresso.pagos} de {progresso.total} pagos</div>
+              </div>
+              <div className="mt-2.5"><Trilho pct={progresso.pct} cor={C.teal600} alto/></div>
+            </>}
+        </div>
+
+        <div className={cn(CARTAO_E2,pendencias.length&&"border-gf-amber-100")}>
+          <Rotulo className="mb-1">Precisa da sua atenção</Rotulo>
+          {pendencias.length===0
+            ?<div className="mt-1.5 flex items-center gap-1.5 text-small text-gf-green-600"><Check className="size-3.5"/>Nada pendente.</div>
+            :pendencias.map((p,i)=>(
+              <div key={i} className="flex items-start gap-2.5 border-b border-gf-border-soft py-2 last:border-b-0">
+                <span className={cn("mt-0.5 shrink-0",iconeNivel[p.nivel])}>
+                  {p.nivel==="info"?<Info className="size-4"/>:<TriangleAlert className="size-4"/>}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-body text-gf-text">{p.titulo}</div>
+                  {p.detalhe&&<div className="text-meta text-gf-text-dim">{p.detalhe}</div>}
+                </div>
+                <button onClick={()=>onIr(p.ir)}
+                  className="gf-btn shrink-0 rounded-lg border border-gf-border bg-gf-surface-alt px-2.5 py-1 text-meta text-gf-text">
+                  {p.acao}
+                </button>
+              </div>
+            ))}
+        </div>
+
+        <div className={CARTAO_E2}>
+          <TopoCartao rotulo="Reserva" acao="Ver o plano" onAcao={()=>onIr("planoCad")}/>
+          {plano.metaReserva!=null?(
+            <>
+              <div className="mt-2 flex items-baseline gap-2">
+                <div className="text-title font-bold tabular-nums">{fmtBRL0(plano.metaReserva)}</div>
+                <div className="text-small text-gf-text-dim">é a meta</div>
+              </div>
+              <p className="mt-1.5 mb-0 text-meta text-gf-text-dim">
+                O saldo vai chegar sozinho dos cofrinhos do banco, pelo Open Finance (em construção).
+              </p>
+            </>
+          ):(
+            <p className="mt-2 mb-0 text-small text-gf-text-dim">Sem meta de reserva cadastrada para este mês.</p>
+          )}
+        </div>
+
+        {confianca&&(
+          <div className={CARTAO_E2}>
+            <Rotulo className="mb-2">Dados</Rotulo>
+            <div className={cn("flex items-center gap-1.5 text-small font-semibold",
+              confianca.ok?"text-gf-green-600":"text-gf-amber-600")}>
+              {confianca.ok?<Check className="size-3.5"/>:<TriangleAlert className="size-3.5"/>}{confianca.titulo}
+            </div>
+            <div className="mt-1 text-small leading-relaxed text-gf-text-dim">{confianca.linhas.join(" · ")}</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function resumoWhatsApp(pessoa,calc,mesRef,vPessoa){
   const{contasList,invList,totalFaturaCartoes,aReceber}=calc;
   const renda=pessoa==="Caulin"?calc.rendaCaulin:calc.rendaLuanna;
@@ -2708,6 +3120,8 @@ export default function App(){
   // Lançamentos ainda mostra as três listas de hoje lado a lado; a lista única
   // do mockup vem na fatia 4 do E2.
   const [lancVista,setLancVista]=useState("fatura");
+  // Subseção de Cadastros (plano, categorias, pessoas, cartões, conexão).
+  const [cadVista,setCadVista]=useState("plano");
   const [faturaTab,setFaturaTab]=useState(0);
   // Sem cartão ainda: cai no mês do calendário e loadAllData corrige depois,
   // já com o dia de fechamento em mãos.
@@ -3279,11 +3693,6 @@ export default function App(){
 
   const syncFalhou=syncStatus.startsWith("erro")||syncStatus.includes("⚠️");
   const vPessoa=valorDe;
-  // "(÷2)" virou "(÷3)" e afins agora que terceiros entram no rateio.
-  const rotuloSub=dono=>{
-    const n=participantes(dono).length;
-    return n>1?`(÷${n})`:undefined;
-  };
   const mesesComDados=Object.keys(dadosMes);
   // Anos que têm dados + o ano do mês selecionado, para o seletor sempre poder voltar.
   const anosComDados=[...new Set([...mesesComDados.map(k=>mesPartes(k).ano),mesPartes(mesRef).ano])].filter(a=>!isNaN(a)).sort((a,b)=>b-a);
@@ -3301,8 +3710,9 @@ export default function App(){
   // para os números das telas não divergirem. A cobertura sai das linhas do
   // próprio cálculo: são uma conta só, não duas que poderiam discordar.
   const EU=CASAL[0];
-  const mesPlano=calcMetas({contas,invest,cartao:[...ofParaChecklist,...manual,...faturaLegado],
-    dict,metas,mesRef,pessoa:EU});
+  // A base de cartão do checklist, do plano e do futuro: UMA lista só.
+  const baseCartao=[...ofParaChecklist,...manual,...faturaLegado];
+  const mesPlano=calcMetas({contas,invest,cartao:baseCartao,dict,metas,mesRef,pessoa:EU});
   const cobertura=coberturaCategorias(
     mesPlano.linhas.map(l=>({texto:l.texto,valor:l.valor,categoria:l.categoria})),dict);
   // Ensinar só a categoria: entrada sem dono, que não interfere em quem paga.
@@ -3337,6 +3747,32 @@ export default function App(){
       pluggyEm?`Banco lido ${tempoRelativo(pluggyEm)}`:null].filter(Boolean),
   };
 
+  // ── O mês contado: o que as telas Mês, Pagar e Futuro leem ────────────────
+  const ck=calcChecklist();
+  const progressoEU=progressoDaPessoa(secoesDaPessoa(ck,EU,mesRef),pagoDoMes);
+  // Encerrar um recorrente chega na fatia 6 (Futuro); até lá, nada encerrado.
+  const encerrados={};
+  const recorrentes=recorrentesDoMes({contas,cartao:baseCartao,dict,pessoa:EU});
+  const futuros=compromissosFuturos({recorrentes,encerrados,pessoa:EU,mesRef,meses:12,
+    porMes:projetarParcelas(ofTransacoes,ajustes,dict,ofCartoes,mesRef,13).porMes});
+  const hBanco=horasDesde(pluggyEm);
+  const pendencias=pendenciasDoMes({
+    erroSync,faturasPendentes,divergentes:divergentesBanco,
+    bancoLido:hBanco!==null&&hBanco>=24?tempoRelativo(pluggyEm):"",
+    revisar:paraRevisar.length,semDonoValor:ck.valorSemDono,
+    estouros:mesPlano.estouros,semCategoria:mesPlano.semCategoria,
+    aReceber:ck.aReceber,faturaAberta:checklistEmAberto,
+  });
+  const irPara=id=>{setTela(id);window.scrollTo(0,0);};
+  /** Ir de uma pendência ou atalho para onde ela se resolve. */
+  const irParaAlvo=ir=>{
+    if(ir==="conexao"||ir==="categorias"||ir==="planoCad"){
+      setCadVista(ir==="planoCad"?"plano":ir); irPara("cad"); return;
+    }
+    if(ir==="lanc") setLancVista("fatura");
+    irPara(ir);
+  };
+
   // ── Tela de login ─────────────────────────────────────────────────────────
   if(authStatus!=="ok"){
     return(
@@ -3357,7 +3793,6 @@ export default function App(){
 
   // ── App principal ─────────────────────────────────────────────────────────
   const secao=secaoDe(tela);
-  const irPara=id=>{setTela(id);window.scrollTo(0,0);};
   return(
     <div style={{minHeight:"100vh",background:C.bg,fontFamily:"system-ui,sans-serif",color:C.text}}>
 
@@ -3546,8 +3981,13 @@ export default function App(){
           <div className="text-small text-gf-text-dim">{secao.q}</div>
         </div>
 
-        {/* Mês e Plano chegam nas fatias 2 e 5 do E2. */}
-        {(tela==="mes"||tela==="plano")&&(
+        {tela==="mes"&&(
+          <TelaMes mesRef={mesRef} plano={mesPlano} progresso={progressoEU} pendencias={pendencias}
+            futuros={futuros} confianca={confianca} onIr={irParaAlvo}/>
+        )}
+
+        {/* Plano chega na fatia 5 do E2. */}
+        {tela==="plano"&&(
           <div style={card}><EmptyState icon="🚧">Em construção.</EmptyState></div>
         )}
 
@@ -3816,6 +4256,15 @@ export default function App(){
         )}
 
         {/* CONFIGURAÇÕES */}
+        {/* Até a fatia 7, a Conexão é a barra do Open Finance acima da Config. */}
+        {tela==="cad"&&cadVista==="conexao"&&(
+          <BarraOpenFinance
+            temOF={temOF} ultimoSync={ultimoSync} pluggyEm={pluggyEm} erroSync={erroSync}
+            conexoes={conexoes}
+            conciliacao={conciliacao} faturasPendentes={faturasPendentes} pedindoSync={pedindoSync}
+            onAtualizar={pedirSync} onCartoes={()=>setShowCartoes(true)}
+            isMobile={isMobile}/>
+        )}
         {tela==="cad"&&(
           <PainelConfig dict={dict} onDict={salvarDict}
             pessoas={pessoas} onPessoas={salvarPessoas}
@@ -3828,7 +4277,7 @@ export default function App(){
         {tela==="pagar"&&(()=>{
           const{renda,fixas,variaveis,cartao,investimentos,saldo,
             contasList,invList,rendaList,cartaoList,totalFaturaCartoes,semDono,valorSemDono,
-            aReceber,totalAReceber}=calcChecklist();
+            aReceber,totalAReceber}=ck;
 
           // Contas já vêm separadas por tipo; só faltava fatiar para os modais.
           const listaFixas=contasList.filter(r=>r.fixa);
@@ -3854,49 +4303,9 @@ export default function App(){
           const fatia=v=>Math.max(0,(v/base)*100);
           const pctComp=renda.total>0?Math.round((comprometido/renda.total)*100):0;
 
-          // ── Seções do checklist ───────────────────────────────────────────
-          // Progresso e linhas saem DAQUI, da mesma função. Se saíssem de
-          // lugares diferentes, "8 de 12 pagos" poderia discordar da tela.
-          const secoesDaPessoa=pessoa=>{
-            const secs=[];
-            const meus=lista=>lista.filter(r=>vPessoa(r.valor,r.dono,pessoa)>0);
-
-            const inv=meus(invList).map(r=>({
-              chave:chavePago(mesRef,"INV",r),label:r.descricao||r.transacao,
-              valor:vPessoa(r.valor,r.dono,pessoa),sub:rotuloSub(r.dono)}));
-            if(inv.length) secs.push({titulo:"Investimentos",itens:inv});
-
-            const ct=meus(contasList).map(r=>({
-              chave:chavePago(mesRef,"CONTA",r),label:r.transacao,
-              valor:vPessoa(r.valor,r.dono,pessoa),sub:rotuloSub(r.dono)}));
-            if(ct.length) secs.push({titulo:"Contas",itens:ct});
-
-            totalFaturaCartoes.forEach(({nome,fixos,parcelados,variaveis:vars})=>{
-              const grupos=[
-                {slug:"fixos",label:"Fixos",rows:fixos},
-                {slug:"parc",label:"Parcelados",rows:parcelados},
-                {slug:"var",label:"Variáveis",rows:vars},
-              ].map(g=>{
-                const rows=meus(g.rows);
-                if(!rows.length) return null;
-                // mesRef na chave: sem ele, marcar "Fixos" em agosto deixava
-                // setembro já marcado ao trocar de mês.
-                return{chave:chaveGrupo(mesRef,nome,pessoa,g.slug),label:g.label,cartao:nome,
-                  valor:rows.reduce((a,r)=>a+vPessoa(r.valor,r.dono,pessoa),0),rows};
-              }).filter(Boolean);
-              if(grupos.length) secs.push({titulo:nome,cartao:true,itens:grupos});
-            });
-            return secs;
-          };
-
-          const progressoDe=pessoa=>{
-            const itens=secoesDaPessoa(pessoa).flatMap(s=>s.itens);
-            const pendentes=itens.filter(i=>!pagoDoMes[i.chave]);
-            const pagos=itens.length-pendentes.length;
-            return{total:itens.length,pagos,
-              falta:pendentes.reduce((a,i)=>a+i.valor,0),
-              pct:itens.length?Math.round((pagos/itens.length)*100):0};
-          };
+          // ── Seções do checklist: ver secoesDaPessoa ─────────────────────
+          const secoesDe=pessoa=>secoesDaPessoa(ck,pessoa,mesRef);
+          const progressoDe=pessoa=>progressoDaPessoa(secoesDe(pessoa),pagoDoMes);
 
           /**
            * Linha do checklist.
@@ -3937,7 +4346,7 @@ export default function App(){
 
           const PainelPessoa=({pessoa})=>{
             const acc=pessoa==="Caulin"?ACCENTS.teal:ACCENTS.purple;
-            const secs=secoesDaPessoa(pessoa);
+            const secs=secoesDe(pessoa);
             const pr=progressoDe(pessoa);
             return(
               <div style={card}>
@@ -4240,7 +4649,7 @@ export default function App(){
                         :{borderColor:acc.border,background:acc.bg,color:acc.color}}
                       onClick={()=>{
                         navigator.clipboard.writeText(
-                          resumoWhatsApp(pessoa,calcChecklist(),mesRef,vPessoa)
+                          resumoWhatsApp(pessoa,ck,mesRef,vPessoa)
                         ).then(()=>{setCopied(pessoa);setTimeout(()=>setCopied(""),2000);});
                       }}>
                       {eu?"✅ Copiado!":"📱 Resumo da "+pessoa}

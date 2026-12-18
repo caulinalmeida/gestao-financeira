@@ -21,8 +21,8 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | M | Mockup HTML do app completo (antes de qualquer código) | ✅ 18/12 |
 | H1 | Modo local (dados reais, só em dev, sem gravar) e captura de telas | ✅ 18/12 |
 | H2 | Auditoria 360, checada item a item contra o app real | ➖ dispensada (o mockup aprovado é o alvo) |
-| F1 | Navegação por pergunta: barra lateral (desktop) e barra de baixo (celular) | 🧪 18/12 |
-| F2 | Mês: a tela inicial que conta a história do mês | ⬜ |
+| F1 | Navegação por pergunta: barra lateral (desktop) e barra de baixo (celular) | ✅ 18/12 |
+| F2 | Mês: a tela inicial que conta a história do mês | ✅ 18/12 |
 | F3 | Pagar: o checklist reorganizado | ⬜ |
 | F4 | Lançamentos: uma lista só, com "Para revisar" no topo | ⬜ |
 | F5 | Plano: o mês contra a regra, os tetos e a evolução (é a H4 do E1) | ⬜ |

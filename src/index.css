@@ -194,7 +194,13 @@ body{
   border-radius:6px;
 }
 
-input,select,textarea,button{ font-family:inherit; font-size:inherit; }
+/* Em @layer base, não solto. CSS fora de camada vence QUALQUER utilitário do
+   Tailwind v4, e esta regra solta fazia todo <button> ignorar o `text-*` da
+   escala e herdar o tamanho do pai: "Ver" num cartão saía em 16px. Na camada
+   base ela continua sendo o padrão, e a classe vence quando existe. */
+@layer base{
+  input,select,textarea,button{ font-family:inherit; font-size:inherit; }
+}
 
 input::placeholder,textarea::placeholder{ color:#5A6270; opacity:1; }
 
