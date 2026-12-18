@@ -25,7 +25,7 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | F2 | Mês: a tela inicial que conta a história do mês | ✅ 18/12 |
 | F3 | Pagar: o checklist reorganizado | ✅ 18/12 |
 | F4 | Lançamentos: uma lista só, com "Para revisar" no topo | ✅ 18/12 |
-| F5 | Plano: o mês contra a regra, os tetos e a evolução (é a H4 do E1) | ⬜ |
+| F5 | Plano: o mês contra a regra, os tetos e a evolução (é a H4 do E1) | ✅ 18/12 |
 | F6 | Futuro: recorrentes, parcelas e reserva | ⬜ |
 | F7 | Cadastros: o plano com vigências, categorias, pessoas, cartões e conexão | ⬜ |
 
@@ -82,6 +82,28 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 - Teste de interação no modo local: editar a obs de uma transação tentou regravar `OF_AJUSTES`, criar
   um lançamento tentou regravar as abas do mês. A trava barrou tudo, sem nenhuma requisição ao Google e
   sem exceção.
+
+### F5: Plano (a H4 do E1)
+- **Três perguntas, na ordem em que se age:** a divisão do mês contra a regra (com o aporte), as
+  categorias contra o teto e, por último, o mês a mês.
+- **Na divisão do mês, uma barra por grupo com o traço da meta.** Necessidade e desejo são teto,
+  investimento é piso, e a frase embaixo diz o que fazer ("R$ 204 acima", "faltam R$ 1.495"). A
+  escala vai até 70% da renda, ou mais, se algum grupo ou meta passar disso.
+- **Mês sem regra diz quando ela começa.** Dezembro mostra "a regra cadastrada começa em janeiro
+  2027" e a divisão sem meta (`proximaRegra()`). "Nenhuma regra" daria a entender que falta
+  cadastrar.
+- **Nas categorias, as estouradas vêm primeiro**, com o excesso em vermelho além do traço do teto.
+  Depois vêm as que não têm teto, com uma barra proporcional, e os avisos de sem categoria e cartão
+  sem dono, cada um com o atalho para resolver.
+- **No mês a mês, um gráfico por grupo (small multiples)**, com a meta tracejada em degrau: cada mês
+  é julgado pela regra que valia nele. Mês sem renda interrompe a linha em vez de marcar zero, e há
+  uma opção "Ver em tabela".
+- **O passado sai da mesma conta do mês aberto.** `baseCartaoDoMes()` virou a fonte única da base
+  do cartão: o checklist, o plano do mês e cada ponto do gráfico usam ela. O ponto de dezembro no
+  gráfico é o mesmo número de dezembro nas barras e na tela Mês (31,5% / 30,8% / 0,7%).
+- A série só é calculada com a tela Plano aberta, porque são dois merges da fatura por mês.
+- Seção 26 do `qa-app.cjs`: a base fechada ou aberta com manual e legado, a série, o ponto e a
+  próxima regra.
 
 ## Registro de decisões
 

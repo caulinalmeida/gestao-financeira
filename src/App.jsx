@@ -610,6 +610,54 @@ function calcMetas(entrada){
   };
 }
 
+/**
+ * A base do cartão de UM mês, a mesma que o checklist, o plano e o futuro usam:
+ * a fatura fechada; ou a aberta, se o mês ainda não tem nenhuma transação
+ * fechada; mais os manuais e as linhas antigas do CSV. Sem pagamento de fatura
+ * e sem ignorada.
+ *
+ * Existe como função para o mês aberto e os meses passados (o "mês a mês" do
+ * Plano) saírem da MESMA conta. Se o passado fosse calculado por outro
+ * caminho, o ponto de dezembro no gráfico poderia discordar de dezembro na tela.
+ */
+function baseCartaoDoMes(e){
+  const{transacoes,ajustes,dict,cartoes,mesRef,manual,fatura}=e;
+  const limpo={mesRef,mostrarIgnoradas:false,mostrarPagamentos:false};
+  const fechada=mergeFatura(transacoes,ajustes,dict,cartoes,{...limpo,status:"POSTED"});
+  const aberta=mergeFatura(transacoes,ajustes,dict,cartoes,{...limpo,status:"PENDING"});
+  const emAberto=fechada.length===0&&aberta.length>0;
+  const legado=(fatura||[]).map(r=>({...r,origem:"LEGADO",natureza:"COMPRA",ignorada:false,
+    cartao:r.cartao||"Outros"}));
+  const of=emAberto?aberta:fechada;
+  return{fechada,aberta,emAberto,of,legado,linhas:[...of,...(manual||[]),...legado]};
+}
+
+/**
+ * Os meses do gráfico "mês a mês": os que têm algum dado, até o mês aberto
+ * (o futuro não tem gasto para julgar), os `n` mais recentes.
+ */
+function mesesDaSerie(meses,mesRef,n){
+  return[...new Set([...(meses||[]),mesRef])].filter(m=>ehMesKey(m)&&m<=mesRef).sort().slice(-n);
+}
+
+/** Um ponto do gráfico: a porcentagem da renda de cada grupo e a meta daquele mês. */
+function pontoDoPlano(p,mesRef){
+  const o={mesRef,renda:p.renda};
+  Object.keys(GRUPOS).forEach(g=>{o[g]=p.grupos[g].pct;o["meta"+g]=p.grupos[g].meta;});
+  return o;
+}
+
+/**
+ * O primeiro mês, depois de `mesRef`, em que uma regra começa. É o que a tela
+ * diz quando o mês aberto ainda não tem regra: "a regra cadastrada começa em
+ * jan/27" informa; "nenhuma regra" sugeriria que falta cadastrar.
+ */
+function proximaRegra(metas,mesRef){
+  const ini=(metas||[]).filter(m=>m.tipo==="REGRA"&&ehMesKey(m.mesInicio)&&m.mesInicio>mesRef)
+    .map(m=>m.mesInicio).sort();
+  return ini[0]||null;
+}
+
 // ── O mês contado (épico E2) ──────────────────────────────────────────────────
 // Funções puras que as telas Mês, Pagar e Futuro leem. Ficam fora do App para
 // o qa-app.cjs poder executá-las, e para cada número ter UMA origem só.
@@ -2669,6 +2717,274 @@ function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,onIr}){
   );
 }
 
+/**
+ * Um grupo do plano mês a mês: a linha da porcentagem da renda e, tracejada,
+ * a meta de cada mês. A meta anda em DEGRAU porque cada mês é julgado pela
+ * regra que valia nele: quando uma vigência nova começa, o degrau conta a
+ * mudança sem nenhum código saber dela.
+ *
+ * Um gráfico por grupo em vez de três linhas num só: sem legenda para decifrar
+ * e sem as linhas se cruzarem.
+ */
+function MiniSerie({k,serie}){
+  const W=360,H=96,pl=30,pr=46,pt=8,pb=20,n=serie.length;
+  const vals=serie.flatMap(p=>[p[k],p["meta"+k]]).filter(v=>v!=null);
+  const ymax=Math.max(60,Math.ceil(Math.max(0,...vals)/20)*20);
+  const x=i=>n===1?(pl+W-pr)/2:pl+i*(W-pl-pr)/(n-1);
+  const y=v=>pt+(1-v/ymax)*(H-pt-pb);
+  const meio=i=>i<0?x(0):i>=n-1?x(n-1):(x(i)+x(i+1))/2;
+  // Linha da porcentagem, interrompida em mês sem renda: zero ali seria mentira.
+  let linha="",aberto=false;
+  serie.forEach((p,i)=>{
+    if(p[k]==null){aberto=false;return;}
+    linha+=`${aberto?"L":"M"}${x(i)},${y(p[k])} `;aberto=true;
+  });
+  // Meta em degrau: cada mês ocupa do meio com o anterior ao meio com o próximo.
+  let degrau="",ant=null;
+  serie.forEach((p,i)=>{
+    const m=p["meta"+k];
+    if(m==null){ant=null;return;}
+    const x0=n===1?pl:meio(i-1),x1=n===1?W-pr:meio(i);
+    degrau+=`${ant==null?"M":"L"}${x0},${y(m)} L${x1},${y(m)} `;ant=m;
+  });
+  const ultimo=[...serie].reverse().find(p=>p[k]!=null);
+  const iUlt=serie.lastIndexOf(ultimo);
+  const ticks=[];for(let v=0;v<=ymax;v+=20) ticks.push(v);
+  const metaHoje=serie[n-1]?.["meta"+k];
+  return(
+    <div className="mt-2 first:mt-0">
+      <div className="flex items-center gap-1.5 text-small">
+        <PontoCor cor={COR_GRUPO[k]}/><b>{GRUPOS[k]}</b><span className="flex-1"/>
+        <span className="text-meta text-gf-text-dim">
+          {metaHoje==null?"sem meta":`meta ${SENTIDO_GRUPO[k]==="piso"?"≥":"≤"} ${metaHoje}%`}
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img"
+        aria-label={`${GRUPOS[k]}, porcentagem da renda mês a mês`}>
+        {ticks.map(v=>(
+          <g key={v}>
+            <line x1={pl} x2={W-pr} y1={y(v)} y2={y(v)} stroke={C.borderSoft}/>
+            <text x={pl-6} y={y(v)+3} textAnchor="end" fill={C.textMuted} style={{fontSize:"var(--fs-micro)"}}>{v}</text>
+          </g>
+        ))}
+        {serie.map((p,i)=>(
+          <text key={p.mesRef} x={x(i)} y={H-5} textAnchor="middle" fill={C.textMuted}
+            style={{fontSize:"var(--fs-micro)"}}>{mesLabelCurto(p.mesRef).slice(0,3)}</text>
+        ))}
+        {degrau&&<path d={degrau} fill="none" stroke={C.textDim} strokeWidth="1.5" strokeDasharray="4 3"/>}
+        {linha&&<path d={linha} fill="none" stroke={COR_GRUPO[k]} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/>}
+        {serie.map((p,i)=>p[k]==null?null:(
+          <g key={p.mesRef}>
+            <circle cx={x(i)} cy={y(p[k])} r="4" fill={COR_GRUPO[k]} stroke={C.surface} strokeWidth="2"/>
+            {/* Alvo maior que a marca, para o hover achar o ponto. */}
+            <circle cx={x(i)} cy={y(p[k])} r="12" fill="transparent">
+              <title>{`${mesLabel(p.mesRef)}: ${pctBR(p[k])} da renda${p["meta"+k]!=null?` · meta ${SENTIDO_GRUPO[k]==="piso"?"≥":"≤"} ${p["meta"+k]}%`:""}`}</title>
+            </circle>
+          </g>
+        ))}
+        {ultimo&&(
+          <text x={x(iUlt)+8} y={y(ultimo[k])+4} fill={C.text} style={{fontSize:"var(--fs-meta)",fontWeight:600}}>
+            {pctBR(ultimo[k])}
+          </text>
+        )}
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * Plano: "estou dentro do plano?". Uma pergunta por bloco, na ordem em que se
+ * age: a divisão do mês contra a regra (com o aporte), as categorias contra o
+ * teto, e por último, como contexto, o mês a mês.
+ *
+ * Nada aqui sabe de fase de vida. A regra, os tetos e o aporte são os VIGENTES
+ * no mês aberto (`calcMetas` → `metasVigentes`): abrir um mês antigo mostra a
+ * regra que valia nele.
+ */
+function TelaPlano({mesRef,plano,serie,metas,onIr}){
+  const g=plano.grupos;
+  const ks=Object.keys(GRUPOS);
+  const semRenda=!(plano.renda>0);
+  const regraDesde=(metas||[]).filter(m=>m.tipo==="REGRA"&&metaValeEm(m,mesRef)).map(m=>m.mesInicio).sort().pop();
+  const prox=plano.temPlano?null:proximaRegra(metas,mesRef);
+  const esc=Math.max(70,Math.ceil(Math.max(0,...ks.flatMap(k=>[g[k].pct||0,g[k].meta||0]))/10)*10);
+  const larg=v=>Math.max(0,Math.min(100,(v||0)/esc*100));
+
+  const cats=plano.categorias.filter(c=>c.grupo!=="INV");
+  const comTeto=cats.filter(c=>c.teto!=null)
+    .sort((a,b)=>(b.estourou-a.estourou)||(b.usoTeto-a.usoTeto)||(b.valor-a.valor));
+  const semTeto=cats.filter(c=>c.teto==null&&c.valor>0).sort((a,b)=>b.valor-a.valor);
+  const maxTeto=Math.max(1,...comTeto.map(c=>Math.max(c.valor,c.teto)));
+  const maxSem=Math.max(1,...semTeto.map(c=>c.valor));
+  const ap=plano.aporte;
+
+  return(
+    <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,12fr)_minmax(0,8fr)]">
+      <div className="flex min-w-0 flex-col gap-3.5">
+        <div className={CARTAO_E2}>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <Rotulo className="flex-1">A divisão do mês</Rotulo>
+            <span className="text-meta text-gf-text-dim">
+              {plano.temPlano
+                ?`Regra: ${ks.map(k=>g[k].meta??"—").join(" / ")}${regraDesde?` · desde ${mesLabelCurto(regraDesde)}`:""}`
+                :"Sem regra neste mês"}
+            </span>
+          </div>
+          {!plano.temPlano&&(
+            <p className="mt-2.5 mb-0 flex items-start gap-1.5 rounded-lg border border-gf-border-soft bg-gf-surface-alt px-3 py-2 text-small text-gf-text-dim">
+              <Info className="mt-0.5 size-3.5 shrink-0"/>
+              <span>
+                {prox
+                  ?<>A regra cadastrada começa em <b className="text-gf-text">{mesLabel(prox).toLowerCase()}</b>. Abaixo, a divisão deste mês sem meta para comparar.</>
+                  :<>Nenhuma regra cadastrada. </>}
+                {" "}<button onClick={()=>onIr("planoCad")} className="gf-btn rounded text-gf-teal-600">Ver o cadastro ›</button>
+              </span>
+            </p>
+          )}
+          {semRenda?(
+            <p className="mt-3 mb-0 text-small text-gf-text-dim">
+              Sem renda lançada em {mesLabel(mesRef).toLowerCase()}: a divisão é em porcentagem da renda.{" "}
+              <button onClick={()=>onIr("lanc")} className="gf-btn rounded text-gf-teal-600">Lançar a renda ›</button>
+            </p>
+          ):ks.map(k=>{
+            const x=g[k];
+            return(
+              <div key={k} className="mt-3.5">
+                <div className="flex items-center gap-2 text-body">
+                  <PontoCor cor={COR_GRUPO[k]}/><b>{GRUPOS[k]}</b>
+                  <span className="text-meta text-gf-text-dim">
+                    {x.meta==null?"":x.sentido==="teto"?`até ${x.meta}%`:`pelo menos ${x.meta}%`}
+                  </span>
+                  <span className="flex-1"/>
+                  <b className="tabular-nums">{pctBR(x.pct)}</b>
+                </div>
+                <div className="relative mt-1.5 h-3 rounded-md bg-gf-surface-alt"
+                  title={`${GRUPOS[k]}: ${pctBR(x.pct)} da renda${x.meta!=null?` · meta ${x.sentido==="teto"?"até":"pelo menos"} ${x.meta}%`:""}`}>
+                  <div className="absolute inset-y-0 left-0 rounded-md" style={{width:larg(x.pct)+"%",background:COR_GRUPO[k]}}/>
+                  {x.meta!=null&&(
+                    <div className="absolute -inset-y-1 w-0.5 bg-gf-text" style={{left:`calc(${larg(x.meta)}% - 1px)`}}/>
+                  )}
+                </div>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <span className="flex-1 text-meta text-gf-text-dim tabular-nums">{fmtBRL0(x.valor)} da sua parte</span>
+                  {x.meta!=null&&<StatusGrupo g={x}/>}
+                </div>
+              </div>
+            );
+          })}
+          {!semRenda&&(
+            <div className="mt-2 text-micro text-gf-text-muted">
+              {plano.temPlano?"traço = meta da regra · ":""}escala até {esc}% da renda
+            </div>
+          )}
+          {ap&&(
+            <>
+              <hr className="my-3.5 border-gf-border-soft"/>
+              <div className="flex items-baseline gap-2 text-body">
+                <span className="flex-1">Aporte do mês</span>
+                <span className="tabular-nums"><b>{fmtBRL0(ap.realizado)}</b> <span className="text-gf-text-dim">de {fmtBRL0(ap.planejado)}</span></span>
+              </div>
+              <div className={cn("mt-1 flex items-center justify-end gap-1 text-meta font-semibold",ap.feito?"text-gf-green-600":"text-gf-amber-600")}>
+                {ap.feito?<><Check className="size-3.5"/>feito</>:<><TriangleAlert className="size-3.5"/>faltam {fmtBRL0(ap.planejado-ap.realizado)}</>}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className={CARTAO_E2}>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <Rotulo className="flex-1">Categorias contra o teto</Rotulo>
+            <span className="text-meta text-gf-text-dim">a sua parte · {mesLabelCurto(mesRef)}</span>
+          </div>
+          {comTeto.length===0&&(
+            <p className="mt-2 mb-0 text-small text-gf-text-dim">Nenhum teto vale neste mês. Os gastos por categoria:</p>
+          )}
+          {comTeto.map(c=>(
+            <div key={c.categoria} className="mt-3">
+              <div className="flex items-center gap-2 text-body">
+                <PontoCor cor={COR_GRUPO[c.grupo]}/><span className="min-w-0 flex-1 truncate">{c.categoria}</span>
+                <span className="tabular-nums"><b>{fmtBRL0(c.valor)}</b> <span className="text-gf-text-dim">de {fmtBRL0(c.teto)}</span></span>
+              </div>
+              <div className="relative mt-1.5 h-2 rounded bg-gf-surface-alt"
+                title={`${c.categoria}: ${fmtBRL(c.valor)} de ${fmtBRL(c.teto)} (${Math.round(c.usoTeto*100)}%) · ${c.n} lançamento${c.n===1?"":"s"}`}>
+                <div className="absolute inset-y-0 left-0 rounded-l"
+                  style={{width:Math.min(c.valor,c.teto)/maxTeto*100+"%",background:COR_GRUPO[c.grupo]}}/>
+                {c.estourou&&(
+                  <div className="absolute inset-y-0 rounded-r bg-gf-red-600"
+                    style={{left:`calc(${c.teto/maxTeto*100}% + 2px)`,width:`calc(${(c.valor-c.teto)/maxTeto*100}% - 2px)`}}/>
+                )}
+                <div className="absolute -inset-y-[3px] w-0.5 bg-gf-text-dim" style={{left:`calc(${c.teto/maxTeto*100}% - 1px)`}}/>
+              </div>
+              <div className={cn("mt-1 flex items-center justify-end gap-1 text-meta",c.estourou?"font-semibold text-gf-red-600":"text-gf-text-muted")}>
+                {c.estourou?<><TriangleAlert className="size-3.5"/>{fmtBRL0(c.valor-c.teto)} acima do teto</>:`${Math.round(c.usoTeto*100)}% do teto`}
+              </div>
+            </div>
+          ))}
+          {semTeto.length>0&&(
+            <>
+              {comTeto.length>0&&<Rotulo className="mt-5 mb-1">Sem teto cadastrado</Rotulo>}
+              {semTeto.map(c=>(
+                <div key={c.categoria} className="py-1.5">
+                  <div className="flex items-center gap-2 text-small">
+                    <PontoCor cor={COR_GRUPO[c.grupo]}/><span className="min-w-0 flex-1 truncate text-gf-text-dim">{c.categoria}</span>
+                    <span className="tabular-nums">{fmtBRL0(c.valor)}</span>
+                  </div>
+                  <div className="mt-1 ml-[17px]"><Trilho pct={c.valor/maxSem*100} cor={COR_GRUPO[c.grupo]}/></div>
+                </div>
+              ))}
+            </>
+          )}
+          {plano.semCategoria.n>0&&(
+            <div className="mt-3 flex items-center gap-2 text-small text-gf-amber-600">
+              <TriangleAlert className="size-3.5 shrink-0"/>
+              <span className="flex-1">Sem categoria · {plano.semCategoria.n} lançamento{plano.semCategoria.n===1?"":"s"}</span>
+              <span className="tabular-nums">{fmtBRL0(plano.semCategoria.valor)}</span>
+              <button onClick={()=>onIr("categorias")} className="gf-btn rounded text-gf-teal-600">Categorizar ›</button>
+            </div>
+          )}
+          {plano.semDono>0.005&&(
+            <div className="mt-2 flex items-center gap-2 text-small text-gf-amber-600">
+              <TriangleAlert className="size-3.5 shrink-0"/>
+              <span className="flex-1">Cartão sem dono, fora da conta</span>
+              <span className="tabular-nums">{fmtBRL0(plano.semDono)}</span>
+              <button onClick={()=>onIr("lanc")} className="gf-btn rounded text-gf-teal-600">Revisar ›</button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className={CARTAO_E2}>
+        <Rotulo className="mb-2">Mês a mês</Rotulo>
+        {serie.every(p=>p.renda<=0)
+          ?<p className="m-0 text-small text-gf-text-dim">Sem renda lançada nos meses anteriores para comparar.</p>
+          :<>
+            {ks.map(k=><MiniSerie key={k} k={k} serie={serie}/>)}
+            <p className="mt-1 mb-0 text-micro text-gf-text-muted">% da renda · tracejado = meta de cada mês</p>
+            <details className="mt-2.5">
+              <summary className="cursor-pointer text-small text-gf-text-dim">Ver em tabela</summary>
+              <table className="mt-1.5 w-full border-collapse text-small">
+                <thead><tr className="text-meta text-gf-text-muted">
+                  <th className="py-1 text-left font-medium">Mês</th>
+                  {ks.map(k=><th key={k} className="py-1 text-right font-medium">{GRUPOS[k]}</th>)}
+                </tr></thead>
+                <tbody>{serie.map(p=>(
+                  <tr key={p.mesRef} className="border-t border-gf-border-soft">
+                    <td className="py-1">{mesLabelCurto(p.mesRef)}</td>
+                    {ks.map(k=>(
+                      <td key={k} className="py-1 text-right tabular-nums">
+                        {pctBR(p[k])}{p["meta"+k]!=null&&<span className="text-gf-text-muted"> / {p["meta"+k]}</span>}
+                      </td>
+                    ))}
+                  </tr>
+                ))}</tbody>
+              </table>
+            </details>
+          </>}
+      </div>
+    </div>
+  );
+}
+
 /** Chip de filtro, ligado ou desligado. */
 function Chip({on,onClick,children,cor}){
   return(
@@ -3646,10 +3962,6 @@ export default function App(){
   const pluggyEm=ofStatus["pluggy_atualizado_em"]||"";
   const erroSync=ofStatus["ultimo_erro"]||"";
 
-  // Linhas legadas (importadas por CSV antes do Open Finance) entram na aba
-  // "Fechada" junto com as do Pluggy, marcadas como tal.
-  const faturaLegado=fatura.map(r=>({...r,origem:"LEGADO",natureza:"COMPRA",ignorada:false,
-    cartao:r.cartao||"Outros"}));
 
   // O checklist usa a fatura FECHADA e SEMPRE ignora o que foi marcado como
   // ignorado e os pagamentos — independente dos toggles de exibição da tabela.
@@ -3658,12 +3970,13 @@ export default function App(){
   // o checklist ficava com a seção Cartão vazia — inútil justamente no mês que
   // se está planejando. Nesse caso usa a aberta, avisando na tela que os
   // valores ainda podem mudar. Mês fechado continua exatamente como era.
-  const semPosted=mergeFatura(ofTransacoes,ajustes,dict,ofCartoes,
-    {mesRef,status:"POSTED",mostrarIgnoradas:false,mostrarPagamentos:false});
-  const ofAbertaChecklist=mergeFatura(ofTransacoes,ajustes,dict,ofCartoes,
-    {mesRef,status:"PENDING",mostrarIgnoradas:false,mostrarPagamentos:false});
-  const checklistEmAberto=semPosted.length===0&&ofAbertaChecklist.length>0;
-  const ofParaChecklist=checklistEmAberto?ofAbertaChecklist:semPosted;
+  //
+  // A regra mora em baseCartaoDoMes, para o Plano calcular os meses passados
+  // pela mesma conta. Linhas legadas (importadas por CSV antes do Open
+  // Finance) entram junto, marcadas como tal.
+  const bcMes=baseCartaoDoMes({transacoes:ofTransacoes,ajustes,dict,cartoes:ofCartoes,mesRef,manual,fatura});
+  const semPosted=bcMes.fechada, ofAbertaChecklist=bcMes.aberta;
+  const checklistEmAberto=bcMes.emAberto, ofParaChecklist=bcMes.of, faturaLegado=bcMes.legado;
 
   // Parcelas futuras: derivadas, não armazenadas. Ver projetarParcelas.
   const proj=projetarParcelas(ofTransacoes,ajustes,dict,ofCartoes,mesRef,12);
@@ -3857,8 +4170,21 @@ export default function App(){
   // próprio cálculo: são uma conta só, não duas que poderiam discordar.
   const EU=CASAL[0];
   // A base de cartão do checklist, do plano e do futuro: UMA lista só.
-  const baseCartao=[...ofParaChecklist,...manual,...faturaLegado];
+  const baseCartao=bcMes.linhas;
   const mesPlano=calcMetas({contas,invest,cartao:baseCartao,dict,metas,mesRef,pessoa:EU});
+  // O mês a mês do Plano: cada mês passado pela MESMA conta do mês aberto
+  // (calcMetas sobre baseCartaoDoMes). Só calcula com a tela aberta: são dois
+  // merges da fatura por mês.
+  const seriePlano=tela!=="plano"?[]:mesesDaSerie(
+    [...mesesComDados,...new Set(ofTransacoes.map(t=>t.mesRef))],mesRef,6
+  ).map(m=>{
+    if(m===mesRef) return pontoDoPlano(mesPlano,m);
+    const d=getMes(m);
+    const bc=baseCartaoDoMes({transacoes:ofTransacoes,ajustes,dict,cartoes:ofCartoes,mesRef:m,
+      manual:d.manual,fatura:d.fatura});
+    return pontoDoPlano(calcMetas({contas:d.contas,invest:d.investimentos,cartao:bc.linhas,
+      dict,metas,mesRef:m,pessoa:EU}),m);
+  });
   const cobertura=coberturaCategorias(
     mesPlano.linhas.map(l=>({texto:l.texto,valor:l.valor,categoria:l.categoria})),dict);
   // Ensinar só a categoria: entrada sem dono, que não interfere em quem paga.
@@ -4151,9 +4477,8 @@ export default function App(){
             futuros={futuros} confianca={confianca} onIr={irParaAlvo}/>
         )}
 
-        {/* Plano chega na fatia 5 do E2. */}
         {tela==="plano"&&(
-          <div style={card}><EmptyState icon="🚧">Em construção.</EmptyState></div>
+          <TelaPlano mesRef={mesRef} plano={mesPlano} serie={seriePlano} metas={metas} onIr={irParaAlvo}/>
         )}
 
         {/* LANÇAMENTOS — fatura, contas, entradas, investimentos e manuais numa lista só. */}

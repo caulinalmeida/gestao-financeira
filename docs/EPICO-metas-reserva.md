@@ -39,7 +39,7 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | H2 | Aba `METAS`: regra, tetos, fases do aporte, meta da reserva | ✅ 18/12 |
 | H2.1 | Editor de metas por fase (lado a lado) | ❌ descartada, vai para o E2 |
 | H3 | Cálculo do mês contra o plano | ✅ 18/12 |
-| H4 | Tela Metas | ⏸ depois do E2 (análise 360) |
+| H4 | Tela Metas | ✅ 18/12, construída como a tela Plano do E2 (fatia F5); falta o teste do Caulin |
 | H5 | Cofrinhos entrando pelo sync | ⬜ |
 | H6 | Caixas e progresso da reserva | ⬜ |
 | — | Encerramento: `CLAUDE.md`, backlog, memória | ⬜ |

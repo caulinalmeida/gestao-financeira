@@ -67,6 +67,7 @@ const alvos = [
   'function fmtBRL0(', 'function rotuloRateio(', 'function secoesDaPessoa(', 'function progressoDaPessoa(',
   'function chaveRecorrente(', 'function recorrentesDoMes(', 'function compromissosFuturos(',
   'function pendenciasDoMes(',
+  'function baseCartaoDoMes(', 'function mesesDaSerie(', 'function pontoDoPlano(', 'function proximaRegra(',
   'function unirLancamentos(', 'function ehRevisao(', 'function contaNoTotal(', 'function filtrarLancamentos(',
 ];
 const pedacos = [];
@@ -1413,6 +1414,50 @@ console.log('\n=== 25. Lançamentos: origens, revisão e filtros ===');
   eq('filtro por origem', ks({ origem: 'manual' }), ['MAN|m1']);
   const soma = ctx.filtrarLancamentos(L, F).filter(ctx.contaNoTotal).reduce((a, l) => a + l.valor, 0);
   eq('total das saídas = contas + cartão + manual + invest', soma, 200 + 80 + 30 + 50 + 2000 + 300);
+}
+
+// ── 26. Plano: a base de qualquer mês e a série (épico UX 360, F5) ────────────
+// O mês a mês só é confiável se o passado sair da MESMA conta do mês aberto.
+console.log('\n=== 26. Plano: base do cartão por mês, série e próxima regra ===');
+{
+  const cart = [{ accountId: 'acc-1', nome: 'Black', ultimos: '1' }];
+  const t = o => Object.assign({ id: 'x', accountId: 'acc-1', mesRef: '2027-02', origemMes: 'BILL', natureza: 'COMPRA',
+    data: '2027-02-05', nome: 'LOJA', valor: 100, status: 'POSTED', billId: 'b', parcelaNum: 0, parcelaTotal: 0,
+    valorTotal: 0, dataCompra: '', fingerprint: 'f' }, o);
+  const txs = [
+    t({ id: 'p1' }),
+    t({ id: 'p2', natureza: 'PAGAMENTO', nome: 'PAGAMENTO', valor: -500, fingerprint: 'g' }),
+    t({ id: 'a1', status: 'PENDING', billId: '', valor: 40, fingerprint: 'h' }),
+    t({ id: 'm3', mesRef: '2027-03', status: 'PENDING', billId: '', valor: 70, fingerprint: 'i' }),
+  ];
+  const B = (mesRef, extra) => ctx.baseCartaoDoMes(Object.assign({ transacoes: txs, ajustes: {}, dict: [], cartoes: cart, mesRef }, extra));
+  const fev = B('2027-02', { manual: [{ id: 'mm', nome: 'Manual', valor: 10 }], fatura: [{ id: 'l', nome: 'CSV', valor: 5 }] });
+  eq('mês fechado usa a fechada, sem pagamento', fev.of.map(x => x.id), ['p1']);
+  eq('e não está em aberto', fev.emAberto, false);
+  eq('a base soma manual e legado', fev.linhas.map(x => x.id), ['p1', 'mm', 'l']);
+  eq('legado vem marcado', [fev.legado[0].origem, fev.legado[0].cartao], ['LEGADO', 'Outros']);
+  const mar = B('2027-03');
+  eq('mês sem nada fechado usa a aberta', [mar.emAberto, mar.of.map(x => x.id)], [true, ['m3']]);
+  eq('mês vazio: base vazia', B('2027-09').linhas, []);
+
+  eq('série: só até o mês aberto, os n mais recentes, sem repetir',
+    ctx.mesesDaSerie(['2026-08', '2026-09', '2026-10', '2026-11', '2026-11', '2027-02', 'MAIO'], '2026-11', 3),
+    ['2026-09', '2026-10', '2026-11']);
+  eq('série inclui o mês aberto mesmo sem dado', ctx.mesesDaSerie(['2026-08'], '2026-10', 6), ['2026-08', '2026-10']);
+
+  const p = ctx.pontoDoPlano({ renda: 1000, grupos: {
+    NEC: { pct: 50, meta: 40 }, DES: { pct: 20, meta: null }, INV: { pct: null, meta: 30 } } }, '2027-01');
+  eq('ponto leva a porcentagem e a meta de cada grupo', [p.NEC, p.metaNEC, p.DES, p.metaDES, p.INV, p.metaINV],
+    [50, 40, 20, null, null, 30]);
+
+  const metas = [
+    { tipo: 'REGRA', chave: 'NEC', mesInicio: '2027-01' }, { tipo: 'REGRA', chave: 'NEC', mesInicio: '2027-04' },
+    { tipo: 'TETO', chave: 'Mercado', mesInicio: '2026-10' }, { tipo: 'REGRA', chave: 'DES', mesInicio: 'lixo' },
+  ];
+  eq('próxima regra depois do mês aberto', ctx.proximaRegra(metas, '2026-12'), '2027-01');
+  eq('entre duas vigências, a seguinte', ctx.proximaRegra(metas, '2027-02'), '2027-04');
+  eq('depois da última: nenhuma', ctx.proximaRegra(metas, '2027-05'), null);
+  eq('teto não conta como regra', ctx.proximaRegra([{ tipo: 'TETO', chave: 'X', mesInicio: '2027-01' }], '2026-12'), null);
 }
 
 console.log('\n' + '='.repeat(52));
