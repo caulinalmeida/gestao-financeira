@@ -23,7 +23,7 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | H2 | Auditoria 360, checada item a item contra o app real | ➖ dispensada (o mockup aprovado é o alvo) |
 | F1 | Navegação por pergunta: barra lateral (desktop) e barra de baixo (celular) | ✅ 18/12 |
 | F2 | Mês: a tela inicial que conta a história do mês | ✅ 18/12 |
-| F3 | Pagar: o checklist reorganizado | ⬜ |
+| F3 | Pagar: o checklist reorganizado | ✅ 18/12 |
 | F4 | Lançamentos: uma lista só, com "Para revisar" no topo | ⬜ |
 | F5 | Plano: o mês contra a regra, os tetos e a evolução (é a H4 do E1) | ⬜ |
 | F6 | Futuro: recorrentes, parcelas e reserva | ⬜ |

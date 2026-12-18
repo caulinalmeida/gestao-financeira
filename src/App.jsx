@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useSyncExternalStore } from "react";
 import { CalendarDays, TrendingUp, CircleCheckBig, List, Target, SlidersHorizontal,
-         Check, TriangleAlert, Info, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, X } from "lucide-react";
+         Check, TriangleAlert, Info, Copy, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 
@@ -1566,42 +1566,6 @@ function MetricCard({label,value,sub,accent,icon,children,destaque}){
   );
 }
 
-/**
- * Linhas de detalhe dentro de um MetricCard.
- *
- * Herdam a cor do card, com opacidade menor, para o número grande continuar
- * sendo o que se lê primeiro — a quebra é apoio, não concorrente.
- *
- * O alvo de toque é ~30px, abaixo dos 44px do resto. É deliberado: são até três
- * linhas por cartão vezes oito cartões, e 44px em cada uma dobraria a altura do
- * resumo. Em compensação o alvo ocupa a largura inteira do cartão.
- */
-function DetalheCard({cor,linhas}){
-  const visiveis=linhas.filter(l=>l&&(l.sempre||Math.abs(l.valor)>=0.01));
-  if(!visiveis.length) return null;
-  return(
-    <div className="mt-2.5 border-t pt-1" style={{borderColor:cor+"22"}}>
-      {visiveis.map(l=>{
-        const conteudo=(
-          <>
-            <span className="min-w-0 truncate">{l.rot}{l.onClick&&<span className="opacity-55"> ›</span>}</span>
-            <span className="shrink-0 tabular-nums">{fmtBRL(l.valor)}</span>
-          </>
-        );
-        const cls=cn("flex w-full items-center justify-between gap-2 py-[5px] text-left text-meta",
-          l.forte?"font-bold opacity-95":"font-normal opacity-75");
-        // Linha sem itens por trás não vira botão: um clique que não abre nada
-        // é pior do que não ter clique.
-        return l.onClick
-          ?<button key={l.rot} className={cn("gf-btn rounded",cls)} onClick={l.onClick} style={{color:cor}}>
-             {conteudo}
-           </button>
-          :<div key={l.rot} className={cls} style={{color:cor}}>{conteudo}</div>;
-      })}
-    </div>
-  );
-}
-
 function ProgressBar({pct,color}){
   return(
     <div style={{height:4,borderRadius:4,background:"rgba(255,255,255,0.10)",overflow:"hidden"}}>
@@ -3149,6 +3113,8 @@ export default function App(){
   // lista custava rolar a lista inteira da outra pessoa.
   const [checklistPessoa,setChecklistPessoa]=useState(CASAL[0]);
   const [soPendentes,setSoPendentes]=useState(false);
+  // Grupos do cartão (Fixos/Parcelados/Variáveis) abertos no checklist.
+  const [gruposAbertos,setGruposAbertos]=useState({});
   // Ordenação das tabelas que moram direto no App (as demais têm o hook no
   // próprio componente). Uma por tabela, para ordenar Contas não mexer em
   // Investimentos.
@@ -3535,9 +3501,6 @@ export default function App(){
     {mesRef,status:"PENDING",mostrarIgnoradas:false,mostrarPagamentos:false});
   const checklistEmAberto=semPosted.length===0&&ofAbertaChecklist.length>0;
   const ofParaChecklist=checklistEmAberto?ofAbertaChecklist:semPosted;
-  const totalEmAberto=totalFatura(
-    mergeFatura(ofTransacoes,ajustes,dict,ofCartoes,
-      {mesRef,status:"PENDING",mostrarIgnoradas:false,mostrarPagamentos:false}));
 
   // Parcelas futuras: derivadas, não armazenadas. Ver projetarParcelas.
   const proj=projetarParcelas(ofTransacoes,ajustes,dict,ofCartoes,mesRef,12);
@@ -4275,130 +4238,129 @@ export default function App(){
 
         {/* CHECKLIST */}
         {tela==="pagar"&&(()=>{
-          const{renda,fixas,variaveis,cartao,investimentos,saldo,
-            contasList,invList,rendaList,cartaoList,totalFaturaCartoes,semDono,valorSemDono,
-            aReceber,totalAReceber}=ck;
-
-          // Contas já vêm separadas por tipo; só faltava fatiar para os modais.
-          const listaFixas=contasList.filter(r=>r.fixa);
-          const listaVariaveis=contasList.filter(r=>!r.fixa);
+          const{contasList,invList,cartaoList,semDono,valorSemDono,aReceber,saldo}=ck;
+          // Seções e progresso saem das MESMAS funções da tela Mês: o "8 de 12
+          // pagos" de lá não pode discordar do daqui.
+          const secoesDe=pessoa=>secoesDaPessoa(ck,pessoa,mesRef);
+          const progressoDe=pessoa=>progressoDaPessoa(secoesDe(pessoa),pagoDoMes);
+          /** Abre o detalhamento. Sem `pessoa`, mostra o valor cheio do casal. */
+          const abrir=(title,rows,pessoa)=>setModal({title,rows,pessoa});
           const todosItens=[...contasList,...invList,...cartaoList];
           const pagosDe=pessoa=>todosItens.filter(r=>
             estaPago(r.secao,r)&&vPessoa(r.valor,r.dono,pessoa)>0);
-          /** Abre o detalhamento. Sem `pessoa`, mostra o valor cheio do casal. */
-          const abrir=(title,rows,pessoa)=>setModal({title,rows,pessoa});
+          const corDe=pessoa=>pessoa===CASAL[0]?C.teal600:C.purple600;
 
-          // ── O mês em um número ────────────────────────────────────────────
-          // "Quanto vai sobrar" não existia em lugar nenhum da tela. `saldo` é
-          // renda menos o que JÁ FOI PAGO — ou seja, o que ainda está na mão, e
-          // começa o mês valendo a renda inteira. São perguntas diferentes, e a
-          // tela respondia só a segunda. Nada aqui muda cálculo: é leitura dos
-          // mesmos baldes que o `calcChecklist` já devolve.
-          const despTotais=fixas.total+variaveis.total+cartao.total;
-          const comprometido=despTotais+investimentos.total;
-          const sobra=renda.total-comprometido;
-          // Base da barra: se o mês estoura a renda, ela enche e a sobra some —
-          // dividir pela renda daria fatias acima de 100%.
-          const base=Math.max(renda.total,comprometido)||1;
-          const fatia=v=>Math.max(0,(v/base)*100);
-          const pctComp=renda.total>0?Math.round((comprometido/renda.total)*100):0;
-
-          // ── Seções do checklist: ver secoesDaPessoa ─────────────────────
-          const secoesDe=pessoa=>secoesDaPessoa(ck,pessoa,mesRef);
-          const progressoDe=pessoa=>progressoDaPessoa(secoesDe(pessoa),pagoDoMes);
+          // Marcar o grupo (Fixos/Parcelados/Variáveis) marca cada linha por
+          // trás: é o que alimenta `estaPago` e, por ele, o "Na mão".
+          const alternarGrupo=i=>{
+            const novo=!pagoDoMes[i.chave];
+            alternarPago(mesRef,i.chave,novo);
+            i.rows.forEach(r=>alternarPago(mesRef,chavePago(mesRef,"CARTAO",r),novo));
+          };
 
           /**
-           * Linha do checklist.
-           *
-           * O <label> envolve o checkbox, então tocar em qualquer ponto do
-           * rótulo alterna — sem JS, e o alvo passa de uma caixinha de 15px
-           * para uma faixa de 48px de altura. Antes o toque no rótulo abria o
-           * detalhe e só a caixinha marcava: a ação principal tinha o menor
-           * alvo da tela, numa tela que existe para marcar coisas. O detalhe
-           * virou um botão próprio à direita.
+           * Linha do checklist. O <label> envolve o checkbox, então tocar em
+           * qualquer ponto do rótulo alterna — o alvo é a faixa inteira, não a
+           * caixinha. O grupo do cartão abre os itens NO LUGAR (seta à
+           * direita), em vez de um modal por cima.
            */
-          const CheckRow=({chave,label,valor,sub,cor,onDetalhe,onToggle})=>{
-            const isPago=!!pagoDoMes[chave];
-            const alternar=onToggle||(()=>alternarPago(mesRef,chave,!isPago));
+          const linha=(i,pessoa)=>{
+            const isPago=!!pagoDoMes[i.chave];
+            const aberto=!!gruposAbertos[i.chave];
             return(
-              <div className="flex items-center gap-1 border-t border-gf-border-soft">
-                <label className="flex min-h-[48px] flex-1 cursor-pointer items-center gap-2.5 py-2 select-none">
-                  <input type="checkbox" checked={isPago} onChange={alternar}
-                    className="size-[18px] shrink-0 cursor-pointer" style={{accentColor:C.teal600}}/>
-                  <span className={cn("min-w-0 flex-1 text-body leading-snug",
-                    isPago&&"text-gf-text-muted line-through")}
-                    style={isPago?undefined:{color:cor||C.text}}>
-                    {label}
-                    {sub&&<span className="ml-1.5 text-meta text-gf-text-muted">{sub}</span>}
-                  </span>
-                  <span className={cn("shrink-0 text-body font-semibold tabular-nums",
-                    isPago?"text-gf-text-muted":"text-gf-text")}>{fmtBRL(valor)}</span>
-                </label>
-                {onDetalhe&&(
-                  <button onClick={onDetalhe} aria-label={"Ver itens de "+label}
-                    className="gf-btn grid size-9 shrink-0 place-items-center rounded-lg text-gf-text-muted">
-                    <ChevronRight className="size-4"/>
-                  </button>
+              <div key={i.chave} className="border-t border-gf-border-soft">
+                <div className="flex items-center gap-1">
+                  <label className="flex min-h-[44px] flex-1 cursor-pointer items-center gap-2.5 py-1.5 select-none">
+                    <input type="checkbox" checked={isPago}
+                      onChange={i.rows?()=>alternarGrupo(i):()=>alternarPago(mesRef,i.chave,!isPago)}
+                      className="size-[18px] shrink-0 cursor-pointer" style={{accentColor:corDe(pessoa)}}/>
+                    <span className={cn("min-w-0 flex-1 text-body leading-snug",
+                      isPago?"text-gf-text-muted line-through":"text-gf-text")}>
+                      {i.label}
+                      {i.sub&&<span className="ml-1.5 text-meta text-gf-text-muted">{i.sub}</span>}
+                      {i.rows&&<span className="ml-1.5 text-meta text-gf-text-muted">
+                        {i.rows.length} {i.rows.length===1?"item":"itens"}</span>}
+                    </span>
+                    <span className={cn("shrink-0 text-body font-semibold tabular-nums",
+                      isPago?"text-gf-text-muted":"text-gf-text")}>{fmtBRL(i.valor)}</span>
+                  </label>
+                  {i.rows&&(
+                    <button onClick={()=>setGruposAbertos(a=>({...a,[i.chave]:!a[i.chave]}))}
+                      aria-expanded={aberto} aria-label={(aberto?"Esconder":"Ver")+" os itens de "+i.label}
+                      className="gf-btn grid size-9 shrink-0 place-items-center rounded-lg text-gf-text-muted">
+                      <ChevronDown className={cn("size-4 transition-transform",aberto&&"rotate-180")}/>
+                    </button>
+                  )}
+                </div>
+                {i.rows&&aberto&&(
+                  <div className="pb-2 pl-7">
+                    {[...i.rows].sort((a,b)=>vPessoa(b.valor,b.dono,pessoa)-vPessoa(a.valor,a.dono,pessoa)).map(r=>(
+                      <div key={r.id} className="flex items-center gap-2 py-0.5 text-meta text-gf-text-dim">
+                        <span className="min-w-0 flex-1 truncate">
+                          {r.nome||r.transacao||r.descricao}{r.parcela?" · "+r.parcela:""}
+                        </span>
+                        <span className="shrink-0 tabular-nums">{fmtBRL(vPessoa(r.valor,r.dono,pessoa))}</span>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             );
           };
 
-          const PainelPessoa=({pessoa})=>{
-            const acc=pessoa==="Caulin"?ACCENTS.teal:ACCENTS.purple;
+          const painel=pessoa=>{
+            const cor=corDe(pessoa);
             const secs=secoesDe(pessoa);
             const pr=progressoDe(pessoa);
             return(
-              <div style={card}>
-                <div className="mb-3 flex items-center gap-2.5 border-b pb-3"
-                  style={{borderColor:acc.border}}>
-                  <div className="grid size-9 shrink-0 place-items-center rounded-full border text-strong font-bold"
-                    style={{background:acc.bg,borderColor:acc.border,color:acc.color}}>
-                    {pessoa.charAt(0)}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-strong font-semibold text-gf-text">{pessoa}</div>
-                    <div className="text-meta text-gf-text-muted">
-                      {pr.pagos} de {pr.total} pagos
-                      {pr.falta>0.005&&<> · falta {fmtBRL(pr.falta)}</>}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-lead font-bold tabular-nums" style={{color:acc.color}}>
-                    {pr.pct}%
-                  </div>
+              <div key={pessoa} className={CARTAO_E2}>
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-block size-[11px] shrink-0 rounded-full" style={{background:cor}}/>
+                  <b className="text-strong">{pessoa}</b>
+                  <span className="flex-1"/>
+                  <span className="text-small text-gf-text-dim">{pr.pagos} de {pr.total} pagos</span>
                 </div>
-                <div className="mb-1"><ProgressBar pct={pr.pct} color={acc.color}/></div>
+                <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2.5">
+                  <div className="text-title font-bold tabular-nums">{fmtBRL(pr.falta)}</div>
+                  <div className="text-small text-gf-text-dim">falta pagar de {fmtBRL(pr.valorTotal)}</div>
+                </div>
+                <div className="mt-2 mb-1"><Trilho pct={pr.pct} cor={cor}/></div>
 
                 {secs.map(sec=>{
                   const visiveis=sec.itens.filter(i=>!soPendentes||!pagoDoMes[i.chave]);
                   if(!visiveis.length) return null;
                   return(
                     <div key={sec.titulo}>
-                      <SectionLabel>{sec.titulo}</SectionLabel>
-                      {visiveis.map(i=>(
-                        <CheckRow key={i.chave} chave={i.chave} label={i.label}
-                          valor={i.valor} sub={i.sub} cor={sec.cartao?acc.color:undefined}
-                          onDetalhe={i.rows
-                            ?()=>setModal({title:i.cartao+" — "+i.label+" ("+pessoa+")",rows:i.rows,pessoa})
-                            :undefined}
-                          onToggle={i.rows?()=>{
-                            // Marcar o grupo tem que marcar cada linha por trás:
-                            // é o que alimenta `estaPago` e, por ele, o saldo.
-                            const novo=!pagoDoMes[i.chave];
-                            alternarPago(mesRef,i.chave,novo);
-                            i.rows.forEach(r=>alternarPago(mesRef,chavePago(mesRef,"CARTAO",r),novo));
-                          }:undefined}/>
-                      ))}
+                      <Rotulo className="mt-3.5 mb-0.5">{sec.cartao?"Cartão · "+sec.titulo:sec.titulo}</Rotulo>
+                      {visiveis.map(i=>linha(i,pessoa))}
                     </div>
                   );
                 })}
 
-                {secs.length===0&&<EmptyState icon="✅">Nada a pagar para {pessoa} neste mês.</EmptyState>}
+                {secs.length===0&&<p className="mt-3 mb-0 text-small text-gf-text-dim">Nada a pagar para {pessoa} neste mês.</p>}
                 {secs.length>0&&pr.total===pr.pagos&&(
-                  <div className="mt-3 rounded-lg border border-gf-green-600/25 bg-gf-green-600/8 px-3 py-2 text-center text-small font-semibold text-gf-green-600">
-                    🎉 Tudo pago
+                  <div className="mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-gf-green-600/25 bg-gf-green-600/8 px-3 py-2 text-small font-semibold text-gf-green-600">
+                    <Check className="size-4"/>Tudo pago
                   </div>
                 )}
+
+                <div className="mt-3 border-t border-gf-border-soft pt-3">
+                  {pessoa===CASAL[0]?(
+                    // "Na mão" é pergunta do dia de pagar: renda menos o que já
+                    // foi marcado. A SOBRA prevista mora na tela Mês — eram dois
+                    // números parecidos lado a lado, e "Saldo" confundia os dois.
+                    <button onClick={()=>abrir("Já pago — "+pessoa,pagosDe(pessoa),pessoa)}
+                      className="gf-btn flex w-full items-center gap-2 rounded text-left text-small">
+                      <span className="flex-1 text-gf-text-dim">Na mão agora <span className="text-gf-text-muted">(renda − o que já pagou)</span></span>
+                      <b className={cn("tabular-nums",saldo[pessoa]>=0?"text-gf-green-600":"text-gf-red-600")}>{fmtBRL(saldo[pessoa])}</b>
+                    </button>
+                  ):(
+                    <div className="flex items-center gap-2 text-small">
+                      <span className="flex-1 text-gf-text-dim">Parte dela no mês <span className="text-gf-text-muted">(o que ela transfere)</span></span>
+                      <b className="tabular-nums">{fmtBRL(pr.valorTotal)}</b>
+                    </div>
+                  )}
+                </div>
               </div>
             );
           };
@@ -4446,162 +4408,35 @@ export default function App(){
                 );
               })()}
 
-              {/* ── O mês em um número ─────────────────────────────────────
-                  A pergunta que a tela existe para responder vem primeiro e
-                  sozinha. Antes, três cartões de mesmo peso (renda, despesas,
-                  investimentos) disputavam o topo, e a resposta não estava em
-                  nenhum deles — era uma subtração deixada por conta do leitor. */}
-              <div className={cn("mb-2.5 rounded-2xl border p-4",
-                sobra>=0
-                  ?"border-gf-green-600/25 bg-gf-green-600/8"
-                  :"border-gf-red-600/25 bg-gf-red-600/8")}>
-                <div className="text-micro font-bold tracking-[0.07em] text-gf-text-muted uppercase">
-                  Sobra prevista · {mesLabel(mesRef)}
-                </div>
-                <div className={cn("mt-1 text-hero leading-none font-bold tracking-tight tabular-nums md:text-hero",
-                  sobra>=0?"text-gf-green-600":"text-gf-red-600")}>{fmtBRL(sobra)}</div>
-                <div className="mt-1.5 text-meta leading-snug text-gf-text-dim">
-                  {renda.total>0
-                    ?<>{pctComp}% da renda comprometida com contas, cartão e investimento</>
-                    :<>sem renda lançada neste mês</>}
-                </div>
-
-                {/* Barra de composição: onde a renda foi parar, em uma linha. */}
-                <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-gf-surface-alt">
-                  <div className="bg-gf-red-600" style={{width:fatia(despTotais)+"%"}}/>
-                  <div className="bg-gf-blue-600" style={{width:fatia(investimentos.total)+"%"}}/>
-                  <div className="bg-gf-green-600" style={{width:fatia(Math.max(0,sobra))+"%"}}/>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-gf-text-muted">
-                  {[["bg-gf-red-600","Despesas"],["bg-gf-blue-600","Investido"],["bg-gf-green-600","Sobra"]].map(([bg,rot])=>(
-                    <span key={rot} className="flex items-center gap-1">
-                      <span className={cn("inline-block size-2 rounded-full",bg)}/>{rot}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="mt-3 grid grid-cols-3 gap-1 border-t border-gf-border-soft pt-2.5">
-                  {[
-                    {rot:"Renda",v:renda.total,cls:"text-gf-teal-600",
-                     go:()=>abrir("Renda do mês",rendaList)},
-                    {rot:"Despesas",v:despTotais,cls:"text-gf-red-600",
-                     go:()=>abrir("Despesas do mês",[...contasList,...cartaoList])},
-                    {rot:"Investido",v:investimentos.total,cls:"text-gf-blue-600",
-                     go:()=>abrir("Investimentos do mês",invList)},
-                  ].map(c=>(
-                    <button key={c.rot} onClick={c.go}
-                      className="gf-btn min-h-[46px] rounded-lg px-1 py-1 text-left">
-                      <div className="text-micro text-gf-text-muted">{c.rot} ›</div>
-                      <div className={cn("truncate text-body font-bold tabular-nums",c.cls)}>
-                        {fmtBRL(c.v)}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Por pessoa: duas colunas mesmo no celular — lado a lado é o
-                  que permite comparar, e empilhados ocupavam meia tela cada. */}
-              <div className="mb-2.5 grid grid-cols-2 gap-2.5">
-                {CASAL.map(pessoa=>{
-                  const cor=pessoa==="Caulin"?C.teal600:C.purple600;
-                  const total=fixas[pessoa]+variaveis[pessoa]+cartao[pessoa];
-                  const sld=saldo[pessoa];
-                  return(
-                    <MetricCard key={pessoa} label={pessoa} value={fmtBRL(total)}
-                      accent={pessoa==="Caulin"?"teal":"purple"} icon="🧾">
-                      <DetalheCard cor={cor} linhas={[
-                        {rot:"Fixas",valor:fixas[pessoa],sempre:true,
-                         onClick:()=>abrir("Fixas — "+pessoa,listaFixas,pessoa)},
-                        {rot:"Despesas",valor:variaveis[pessoa],sempre:true,
-                         onClick:()=>abrir("Despesas — "+pessoa,listaVariaveis,pessoa)},
-                        {rot:"Cartão",valor:cartao[pessoa],sempre:true,
-                         onClick:()=>abrir("Cartão — "+pessoa,cartaoList,pessoa)},
-                      ]}/>
-                      {/* Saldo: a única linha que muda ao marcar pago, e o
-                          número que se olha no fim do mês. Clicar mostra o que
-                          já foi pago, que é o que o derruba. */}
-                      <button className="gf-btn mt-2 flex w-full items-center justify-between gap-2 rounded border-t pt-2 text-left text-small font-bold"
-                        style={{borderColor:cor+"33",color:sld>=0?C.green600:C.red600}}
-                        onClick={()=>abrir("Já pago — "+pessoa,pagosDe(pessoa),pessoa)}>
-                        <span className="truncate">Na mão <span className="opacity-55">›</span></span>
-                        <span className="shrink-0 tabular-nums">{fmtBRL(sld)}</span>
-                      </button>
-                    </MetricCard>
-                  );
-                })}
-              </div>
-
-              <div className="mb-4 grid grid-cols-1 gap-2.5 md:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
-                {totalFaturaCartoes.map(({nome,total,pagos,fixos,parcelados,variaveis:vars})=>{
-                  const pct=total>0?Math.round((pagos/total)*100):0;
-                  const somar=rows=>rows.reduce((a,r)=>a+r.valor,0);
-                  return(
-                    <MetricCard key={nome} label={nome} value={fmtBRL(total)} accent="blue" icon="💳">
-                      <div className="mt-2.5 mb-1"><ProgressBar pct={pct} color={C.blue600}/></div>
-                      <div className="text-micro text-gf-blue-600 opacity-70">{pct}% pago</div>
-                      <DetalheCard cor={C.blue600} linhas={[
-                        {rot:"Fixos",valor:somar(fixos),onClick:()=>abrir(nome+" — Fixos",fixos)},
-                        {rot:"Parcelados",valor:somar(parcelados),onClick:()=>abrir(nome+" — Parcelados",parcelados)},
-                        {rot:"Variáveis",valor:somar(vars),onClick:()=>abrir(nome+" — Variáveis",vars)},
-                      ]}/>
-                    </MetricCard>
-                  );
-                })}
-
-                {!checklistEmAberto&&totalEmAberto>0&&(
-                  <MetricCard label="Fatura em aberto" value={fmtBRL(totalEmAberto)}
-                    sub="ainda não fechou — fora do cálculo" accent="amber" icon="🔴">
-                    <DetalheCard cor={C.amber600} linhas={[
-                      {rot:"Ver lançamentos",valor:totalEmAberto,sempre:true,
-                       onClick:()=>abrir("Fatura em aberto — "+mesLabel(mesRef),ofAbertaChecklist)},
-                    ]}/>
-                  </MetricCard>
-                )}
-
-                {aReceber.length>0&&(
-                  <MetricCard label="A receber" value={fmtBRL(totalAReceber)} accent="blue" icon="💰">
-                    <DetalheCard cor={C.blue600} linhas={aReceber.map(pp=>({
-                      rot:pp.nome,valor:pp.total,sempre:true,
-                      onClick:()=>abrir("A receber — "+pp.nome,pp.itens,pp.nome),
-                    }))}/>
-                  </MetricCard>
-                )}
-              </div>
-
               {semDono.length>0&&(
                 <button className="gf-btn mb-3 w-full rounded-xl border border-gf-amber-600/30 bg-gf-amber-600/10 p-3.5 text-left"
-                  onClick={()=>{irPara("lanc");setLancVista("fatura");setFaturaTab(1);}}>
-                  <div className="text-body font-semibold text-gf-amber-600">
-                    ⚠️ {semDono.length} lançamento{semDono.length===1?"":"s"} sem dono ·{" "}
-                    {fmtBRL(valorSemDono)} fora da conta
+                  onClick={()=>irParaAlvo("lanc")}>
+                  <div className="flex items-center gap-1.5 text-body font-semibold text-gf-amber-600">
+                    <TriangleAlert className="size-4 shrink-0"/>
+                    {semDono.length} lançamento{semDono.length===1?"":"s"} sem dono · {fmtBRL(valorSemDono)} fora da conta
                   </div>
                   <div className="mt-1 text-small leading-snug text-gf-amber-600 opacity-80">
                     Sem dono não dá para saber quem paga, então nada disso entra
-                    nos totais acima. Toque para classificar na Fatura.
+                    nos valores abaixo. Toque para decidir em Lançamentos.
                   </div>
                 </button>
               )}
 
               {checklistEmAberto&&(
                 <div className="mb-3 rounded-xl border border-gf-amber-600/30 bg-gf-amber-600/10 px-3.5 py-3 text-small leading-snug text-gf-amber-600">
-                  🔴 <strong>A fatura de {mesLabel(mesRef)} ainda não fechou.</strong>{" "}
+                  <strong>A fatura de {mesLabel(mesRef).toLowerCase()} ainda não fechou.</strong>{" "}
                   O cartão abaixo usa a fatura em aberto, então os valores podem
                   mudar até o fechamento. Marcar como pago já funciona.
                 </div>
               )}
 
-              {/* ── Checklist de pagamento ─────────────────────────────────── */}
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-micro font-bold tracking-[0.08em] text-gf-text-muted uppercase">
-                  Checklist de pagamento
-                </span>
+              <div className="mb-2.5 flex items-center justify-end gap-2">
                 <button onClick={()=>setSoPendentes(v=>!v)} aria-pressed={soPendentes}
                   className={cn("gf-btn shrink-0 rounded-full border px-3 py-1.5 text-meta",
                     soPendentes
                       ?"border-gf-teal-100 bg-gf-teal-50 font-semibold text-gf-teal-600"
                       :"border-gf-border font-medium text-gf-text-muted")}>
-                  <span className="inline-block w-2.5 text-center">{soPendentes?"✓":"+"}</span> só pendentes
+                  {soPendentes?"✓ ":"+ "}só pendentes
                 </button>
               </div>
 
@@ -4612,50 +4447,71 @@ export default function App(){
                 <div className="mb-2.5 grid grid-cols-2 gap-1 rounded-xl border border-gf-border-soft bg-gf-surface p-1">
                   {CASAL.map(pp=>{
                     const ativo=checklistPessoa===pp;
-                    const acc=pp==="Caulin"?ACCENTS.teal:ACCENTS.purple;
+                    const acc=pp===CASAL[0]?ACCENTS.teal:ACCENTS.purple;
                     const pr=progressoDe(pp);
                     return(
                       <button key={pp} onClick={()=>setChecklistPessoa(pp)}
                         className="gf-btn flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-lg leading-none"
                         style={ativo?{background:acc.bg,color:acc.color}:{color:C.textDim}}>
                         <span className={cn("text-body",ativo?"font-bold":"font-medium")}>{pp}</span>
-                        <span className="text-micro tabular-nums opacity-70">
-                          {pr.pagos}/{pr.total} pagos
-                        </span>
+                        <span className="text-micro tabular-nums opacity-70">{pr.pagos}/{pr.total} pagos</span>
                       </button>
                     );
                   })}
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {(isMobile?[checklistPessoa]:CASAL).map(pp=>(
-                  <PainelPessoa key={pp} pessoa={pp}/>
-                ))}
+              <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-2">
+                {(isMobile?[checklistPessoa]:CASAL).map(painel)}
               </div>
 
-              {/* Um resumo por pessoa: cada uma recebe só o que lhe cabe, com
-                  os itens já divididos. O resumo conjunto virava um texto que
-                  ninguém conseguia usar para pagar as próprias contas. */}
-              <div className="mt-4 grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                {CASAL.map(pessoa=>{
-                  const eu=copied===pessoa;
-                  const acc=pessoa==="Caulin"?ACCENTS.teal:ACCENTS.purple;
-                  return(
-                    <button key={pessoa}
-                      className="gf-btn flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border text-strong font-bold"
-                      style={eu
-                        ?{borderColor:C.green100,background:C.green50,color:C.green600}
-                        :{borderColor:acc.border,background:acc.bg,color:acc.color}}
-                      onClick={()=>{
-                        navigator.clipboard.writeText(
-                          resumoWhatsApp(pessoa,ck,mesRef,vPessoa)
-                        ).then(()=>{setCopied(pessoa);setTimeout(()=>setCopied(""),2000);});
-                      }}>
-                      {eu?"✅ Copiado!":"📱 Resumo da "+pessoa}
-                    </button>
-                  );
-                })}
+              <div className="mt-3.5 grid grid-cols-1 items-start gap-3.5 md:grid-cols-2">
+                {/* Terceiro não vira coluna: sai da conta do casal e aparece aqui. */}
+                <div className={CARTAO_E2}>
+                  <Rotulo className="mb-1.5">A receber</Rotulo>
+                  {aReceber.length===0
+                    ?<p className="m-0 text-small text-gf-text-dim">Ninguém deve nada neste mês.</p>
+                    :aReceber.map(pp=>(
+                      <button key={pp.nome} onClick={()=>abrir("A receber — "+pp.nome,pp.itens,pp.nome)}
+                        className="gf-btn flex w-full items-start gap-2 rounded border-t border-gf-border-soft py-2 text-left first:border-t-0">
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-body text-gf-text">{pp.nome}</span>
+                          <span className="block truncate text-meta text-gf-text-dim">
+                            {pp.itens.map(i=>i.nome||i.transacao||i.descricao).filter(Boolean).join(", ")}
+                          </span>
+                        </span>
+                        <b className="shrink-0 text-body tabular-nums">{fmtBRL(pp.total)}</b>
+                      </button>
+                    ))}
+                </div>
+
+                {/* Um resumo por pessoa: cada uma recebe só o que lhe cabe, com
+                    os itens já divididos. O resumo conjunto virava um texto que
+                    ninguém conseguia usar para pagar as próprias contas. */}
+                <div className={CARTAO_E2}>
+                  <Rotulo className="mb-1.5">Mandar o resumo</Rotulo>
+                  <p className="mt-0 mb-2.5 text-small text-gf-text-dim">Cada pessoa recebe só a parte dela, item por item, pronto para colar no WhatsApp.</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[...CASAL].reverse().map(pessoa=>{
+                      const eu=copied===pessoa;
+                      const acc=pessoa===CASAL[0]?ACCENTS.teal:ACCENTS.purple;
+                      return(
+                        <button key={pessoa}
+                          className="gf-btn flex min-h-11 items-center justify-center gap-2 rounded-xl border text-small font-bold"
+                          style={eu
+                            ?{borderColor:C.green100,background:C.green50,color:C.green600}
+                            :{borderColor:acc.border,background:acc.bg,color:acc.color}}
+                          onClick={()=>{
+                            navigator.clipboard.writeText(
+                              resumoWhatsApp(pessoa,ck,mesRef,vPessoa)
+                            ).then(()=>{setCopied(pessoa);setTimeout(()=>setCopied(""),2000);});
+                          }}>
+                          {eu?<><Check className="size-4"/>Copiado</>:<><Copy className="size-4"/>Resumo {pessoa===CASAL[0]?"do":"da"} {pessoa}</>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           );
