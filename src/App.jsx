@@ -519,6 +519,33 @@ function avisosMetas(metas){
   return av;
 }
 
+/**
+ * O histórico de um item do plano (tipo + chave), do mais novo ao mais
+ * antigo, cada vigência com o mês em que deixa de valer (`ate`): o fim
+ * escrito na linha ou o mês anterior ao começo da seguinte, o que vier antes.
+ */
+function vigenciasDe(metas,tipo,chave){
+  const rows=(metas||[]).filter(m=>m.tipo===tipo&&m.chave===chave)
+    .sort((a,b)=>(b.mesInicio||"").localeCompare(a.mesInicio||""));
+  return rows.map((m,i)=>{
+    const seguinte=i>0&&ehMesKey(rows[i-1].mesInicio)?mesAnterior(rows[i-1].mesInicio):"";
+    const ate=[m.mesFim,seguinte].filter(ehMesKey).sort()[0]||"";
+    return{...m,ate};
+  });
+}
+
+/**
+ * Grava uma vigência nova. Se já existe uma do mesmo item começando no mesmo
+ * mês, ela é corrigida em vez de duplicada: duas linhas iguais na aba
+ * deixariam a decisão para "a última linha vence", que ninguém vê na tela.
+ */
+function gravarVigencia(metas,v,id){
+  const lista=metas||[];
+  const i=lista.findIndex(m=>m.tipo===v.tipo&&m.chave===v.chave&&m.mesInicio===v.mesInicio);
+  if(i>=0) return lista.map((m,j)=>j===i?{...m,valor:v.valor,obs:v.obs||m.obs,mesFim:""}:m);
+  return[...lista,{id,tipo:v.tipo,chave:v.chave,valor:v.valor,mesInicio:v.mesInicio,mesFim:"",obs:v.obs||""}];
+}
+
 // ── O mês contra o plano (épico Metas e Reserva, H3) ─────────────────────────
 // Na regra, necessidade e desejo são TETO e investimento é PISO. É o sentido do
 // grupo, não uma fase do plano: vale para qualquer regra que a aba METAS tiver.
@@ -1939,6 +1966,171 @@ function CategoriaSelect({value,onChange,vazio,style}){
  * Cartão "Categorias" da Config: quanto do mês já tem categoria e, abaixo, o
  * que falta — cada pendência se resolve ali mesmo, sem ir ao dicionário.
  */
+/** Como mostrar o valor de um item do plano: regra em %, o resto em reais. */
+const fmtMeta=(tipo,v)=>v==null?"—":tipo==="REGRA"?`${v}%`:fmtBRL0(v);
+const NOME_CHAVE={NEC:"Necessidades",DES:"Desejos",INV:"Investimento",MENSAL:"Aporte mensal",RESERVA:"Reserva"};
+
+/**
+ * Plano como cadastro: cada item com o valor que vale no mês aberto e o
+ * histórico de vigências. Mudar é sempre "nova vigência a partir de [mês]" —
+ * o passado não é reescrito, e cada mês antigo continua julgado pela regra que
+ * valia nele. Nada de fase de vida na tela: daqui a cinco anos é o mesmo
+ * cadastro, com mais linhas. Por trás, a mesma aba METAS, sem migração.
+ */
+function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar}){
+  const [aberto,setAberto]=useState({});
+  const [modal,setModal]=useState(null);      // {tipo,chave,novaCategoria?}
+  const [form,setForm]=useState({mes:"",valor:"",obs:"",chave:""});
+  const vig=metasVigentes(metas,mesRef);
+  const avisos=avisosMetas(metas);
+  const tetos=[...new Set((metas||[]).filter(m=>m.tipo==="TETO"&&m.chave).map(m=>m.chave))]
+    .sort((a,b)=>Object.keys(GRUPOS).indexOf(CATEGORIAS[a])-Object.keys(GRUPOS).indexOf(CATEGORIAS[b])||a.localeCompare(b));
+  const vale=(tipo,chave)=>tipo==="REGRA"?vig.regra[chave]:tipo==="TETO"?vig.tetos[chave]
+    :tipo==="APORTE"?vig.aporte?.valor:vig.metas[chave];
+  const desde=(tipo,chave)=>vigenciasDe(metas,tipo,chave).find(m=>metaValeEm(m,mesRef))?.mesInicio;
+
+  const abrir=(tipo,chave)=>{
+    setForm({mes:mesProximo(mesRef),valor:chave?String(vale(tipo,chave)??""):"",obs:"",chave:chave||""});
+    setModal({tipo,chave});
+  };
+  const chaveForm=modal?.chave||form.chave;
+  const valorNum=parseBRL(form.valor);
+  const erro=!chaveForm?"Escolha a categoria."
+    :!ehMesKey(form.mes)?"Escolha o mês em que começa."
+    :!(valorNum>0)?"O valor precisa ser maior que zero."
+    :modal?.tipo==="REGRA"&&valorNum>100?"Porcentagem acima de 100.":"";
+  const salvar=()=>{
+    if(erro) return;
+    onMetas(gravarVigencia(metas,{tipo:modal.tipo,chave:chaveForm,valor:valorNum,mesInicio:form.mes,obs:form.obs.trim()},uid()));
+    setModal(null);
+  };
+
+  const grupo=(titulo,desc,tipo,chaves)=>(
+    <div className={cn(CARTAO_E2,"mb-3.5")}>
+      <div className="text-strong font-semibold">{titulo}</div>
+      <div className="text-small text-gf-text-dim">{desc}</div>
+      <div className="mt-2">
+        {chaves.length===0&&<p className="my-2 text-small text-gf-text-muted">Nenhum cadastrado.</p>}
+        {chaves.map(ch=>{
+          const hs=vigenciasDe(metas,tipo,ch);
+          const k=tipo+"|"+ch;
+          const cor=tipo==="REGRA"?COR_GRUPO[ch]:tipo==="TETO"?COR_GRUPO[CATEGORIAS[ch]]:null;
+          const d=desde(tipo,ch);
+          return(
+            <div key={ch} className="border-b border-gf-border-soft py-2.5 last:border-b-0">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span className="flex min-w-0 flex-1 basis-40 items-center gap-2 text-body">
+                  {cor&&<PontoCor cor={cor}/>}
+                  <span className="truncate">{NOME_CHAVE[ch]||ch}</span>
+                  {tipo==="REGRA"&&<span className="rounded bg-gf-surface-alt px-1.5 text-micro text-gf-text-dim">{SENTIDO_GRUPO[ch]}</span>}
+                </span>
+                <b className="w-20 text-right text-body tabular-nums">{fmtMeta(tipo,vale(tipo,ch))}</b>
+                <span className="w-28 text-meta text-gf-text-dim">
+                  {d?`desde ${mesLabelCurto(d)}`
+                    :(()=>{const f=hs.map(h=>h.mesInicio).filter(m=>ehMesKey(m)&&m>mesRef).sort()[0];
+                      return f?`começa em ${mesLabelCurto(f)}`:"não vale agora";})()}
+                </span>
+                <button onClick={()=>setAberto(x=>({...x,[k]:!x[k]}))} aria-expanded={!!aberto[k]}
+                  className="gf-btn inline-flex w-28 items-center gap-1 rounded text-meta text-gf-teal-600">
+                  <ChevronDown className={cn("size-3.5 transition-transform",aberto[k]&&"rotate-180")}/>
+                  {hs.length} vigência{hs.length===1?"":"s"}
+                </button>
+                <button onClick={()=>abrir(tipo,ch)}
+                  className="gf-btn rounded-lg border border-gf-border px-2.5 py-1 text-small text-gf-text-dim hover:border-gf-teal-100 hover:text-gf-text">
+                  Nova vigência
+                </button>
+              </div>
+              {aberto[k]&&(
+                <div className="mt-2 rounded-lg bg-gf-surface-alt px-3 py-1.5">
+                  {hs.map((h,i)=>(
+                    <div key={h.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-1 text-small">
+                      <span className={cn("inline-block size-2 shrink-0 rounded-full",metaValeEm(h,mesRef)?"bg-gf-teal-600":"bg-gf-text-muted")}/>
+                      <span className="w-44 text-gf-text-dim">
+                        {ehMesKey(h.mesInicio)?`de ${mesLabelCurto(h.mesInicio)}`:"desde sempre"} {h.ate?`até ${mesLabelCurto(h.ate)}`:i===0?"em diante":""}
+                      </span>
+                      <b className="tabular-nums">{fmtMeta(tipo,h.valor)}</b>
+                      <span className="min-w-0 flex-1 truncate text-meta text-gf-text-muted">{h.obs}</span>
+                      <button title="Apagar esta vigência" aria-label="Apagar esta vigência"
+                        onClick={()=>onConfirmar({titulo:"Apagar esta vigência?",
+                          texto:`${NOME_CHAVE[ch]||ch}: ${fmtMeta(tipo,h.valor)} a partir de ${mesLabelCurto(h.mesInicio)}. Os meses dela passam a seguir a vigência anterior.`,
+                          onConfirm:()=>onMetas(metas.filter(m=>m.id!==h.id))})}
+                        className="gf-btn rounded p-1 text-gf-text-muted hover:text-gf-red-600"><X className="size-3.5"/></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return(
+    <div>
+      <p className="mt-0 mb-3.5 text-small leading-relaxed text-gf-text-dim">
+        Cada item mostra o que vale em <b className="text-gf-text">{mesLabel(mesRef).toLowerCase()}</b> e o histórico.
+        Mudar é sempre <b className="text-gf-text">nova vigência a partir de um mês</b>: o passado não muda, e cada mês
+        antigo continua julgado pelo valor que valia nele.
+      </p>
+      {avisos.length>0&&(
+        <div className="mb-3.5 rounded-xl border border-gf-amber-100 bg-gf-amber-50 px-3 py-2">
+          {avisos.map((a,i)=>(
+            <div key={i} className="flex items-start gap-1.5 text-small text-gf-amber-600">
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0"/>{a}
+            </div>
+          ))}
+        </div>
+      )}
+      {grupo("Regra do mês","Quanto da renda vai para cada grupo. Necessidade e desejo são teto; investimento é piso.","REGRA",["NEC","DES","INV"])}
+      {grupo("Aporte mensal","Quanto investir por mês.","APORTE",["MENSAL"])}
+      {grupo("Metas de saldo","O valor alvo da reserva.","META",["RESERVA"])}
+      {grupo("Tetos por categoria","O limite de gasto de cada categoria, na sua parte.","TETO",tetos)}
+      <button onClick={()=>abrir("TETO","")}
+        className="gf-btn inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-gf-border px-3 text-small text-gf-text-dim hover:border-gf-teal-100 hover:text-gf-text">
+        <Plus className="size-4"/>Teto para outra categoria
+      </button>
+
+      {modal&&(
+        <PainelResponsivo isMobile={isMobile} onClose={()=>setModal(null)}
+          titulo={`Nova vigência · ${modal.chave?(NOME_CHAVE[modal.chave]||modal.chave):"teto"}`}
+          descricao={modal.chave&&vale(modal.tipo,modal.chave)!=null
+            ?`Hoje vale ${fmtMeta(modal.tipo,vale(modal.tipo,modal.chave))}. O passado não muda: cada mês continua com o valor que valia nele.`
+            :"O passado não muda: cada mês continua com o valor que valia nele."}>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {!modal.chave&&(
+              <CampoEditor rot="Categoria">
+                <CategoriaSelect value={form.chave} vazio="Escolher…" onChange={v=>setForm(f=>({...f,chave:v}))}
+                  style={isMobile?selM:sel}/>
+              </CampoEditor>
+            )}
+            <CampoEditor rot="A partir de">
+              <input type="month" value={form.mes} onChange={e=>setForm(f=>({...f,mes:e.target.value}))}
+                style={isMobile?inpM:inp}/>
+            </CampoEditor>
+            <CampoEditor rot={modal.tipo==="REGRA"?"Valor (%)":"Valor (R$)"}>
+              <input value={form.valor} inputMode="decimal" onChange={e=>setForm(f=>({...f,valor:e.target.value}))}
+                style={isMobile?inpM:inp}/>
+            </CampoEditor>
+            <CampoEditor rot="Motivo (opcional)">
+              <input value={form.obs} placeholder="ex.: aumento do condomínio"
+                onChange={e=>setForm(f=>({...f,obs:e.target.value}))} style={isMobile?inpM:inp}/>
+            </CampoEditor>
+          </div>
+          <div className="mt-4 flex items-center justify-end gap-3">
+            {erro&&<span className="flex-1 text-small text-gf-amber-600">{erro}</span>}
+            <button onClick={()=>setModal(null)} className="gf-btn rounded-lg px-3 py-2 text-small text-gf-text-dim">Cancelar</button>
+            <button onClick={salvar} disabled={!!erro}
+              className="gf-btn rounded-lg bg-gf-teal-600 px-3.5 py-2 text-small font-bold text-[#06241D] disabled:opacity-40">
+              Salvar vigência
+            </button>
+          </div>
+        </PainelResponsivo>
+      )}
+    </div>
+  );
+}
+
 function CardCategorias({cobertura,mesRef,onCategorizar,isMobile}){
   const pct=Math.round(cobertura.pct*100);
   const pend=cobertura.semCategoria.slice(0,15);
@@ -2131,7 +2323,11 @@ function CardMetas({metas,onMetas,mesRef,isMobile}){
   );
 }
 
-function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertura,mesRef,onCategorizar,metas,onMetas}){
+/**
+ * As partes de Cadastros que vieram da Config: o plano, categorias e
+ * dicionário, e pessoas. `secao` diz qual mostrar.
+ */
+function PainelConfig({secao,dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertura,mesRef,onCategorizar,metas,onMetas,onConfirmar}){
   const [nova,setNova]=useState("");
   const [filtroDict,setFiltroDict]=useState("");
   const [sort,toggleSort,definirSort]=useSort();
@@ -2156,12 +2352,36 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertur
 
   return(
     <div>
-      {metas&&<CardMetas metas={metas} onMetas={onMetas} mesRef={mesRef} isMobile={isMobile}/>}
+      {secao==="plano"&&<>
+        <CadPlano metas={metas} onMetas={onMetas} mesRef={mesRef} isMobile={isMobile} onConfirmar={onConfirmar}/>
+        {/* A tabela crua continua, recolhida: é por ela que se corrige um "até"
+            ou uma linha que a planilha devolveu ilegível. */}
+        <details className="mt-5">
+          <summary className="mb-3 cursor-pointer text-small text-gf-text-dim">Linhas da aba METAS (avançado)</summary>
+          <CardMetas metas={metas} onMetas={onMetas} mesRef={mesRef} isMobile={isMobile}/>
+        </details>
+      </>}
 
-      {cobertura&&<CardCategorias cobertura={cobertura} mesRef={mesRef}
-        onCategorizar={onCategorizar} isMobile={isMobile}/>}
+      {secao==="categorias"&&<>
+        {cobertura&&<CardCategorias cobertura={cobertura} mesRef={mesRef}
+          onCategorizar={onCategorizar} isMobile={isMobile}/>}
+        <div className={cn(CARTAO_E2,"mb-3.5")}>
+          <div className="text-strong font-semibold">Categorias</div>
+          <div className="text-small text-gf-text-dim">Cada categoria pertence a um grupo fixo. A lista vive no código.</div>
+          {Object.keys(GRUPOS).map(g=>(
+            <div key={g}>
+              <Rotulo className="mt-3.5 mb-1.5 flex items-center gap-1.5"><PontoCor cor={COR_GRUPO[g]}/>{GRUPOS[g]}</Rotulo>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.keys(CATEGORIAS).filter(k=>CATEGORIAS[k]===g).map(k=>(
+                  <span key={k} className="rounded-full border border-gf-border px-2.5 py-0.5 text-small text-gf-text-dim">{k}</span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </>}
 
-      <div style={card}>
+      {secao==="pessoas"&&<div style={card}>
         <SectionLabel>Pessoas</SectionLabel>
         <p style={{fontSize:"var(--fs-small)",color:C.textMuted,margin:"0 0 12px",lineHeight:1.6}}>
           Quem mais usa o cartão de vocês. Aparecem no campo Dono e podem entrar
@@ -2190,9 +2410,9 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertur
             eles continuam com o nome gravado.
           </p>
         )}
-      </div>
+      </div>}
 
-      <div style={card}>
+      {secao==="categorias"&&<div style={card}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",
           gap:8,flexWrap:"wrap",marginBottom:4}}>
           <SectionLabel>Dicionário ({dict.length})</SectionLabel>
@@ -2289,7 +2509,7 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertur
           costuma ser padrão específico demais — normal em compra parcelada
           antiga, suspeito no resto.
         </p>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -3573,7 +3793,6 @@ export default function App(){
   const [ofStatus,setOfStatus]=useState({});
   const [ajustes,setAjustes]=useState({});
   const [pedindoSync,setPedindoSync]=useState(false);
-  const [showCartoes,setShowCartoes]=useState(false);
   const [parcelaMes,setParcelaMes]=useState(null);
   const [modal,setModal]=useState(null);
   // No celular o checklist mostra uma pessoa por vez. Empilhado, achar a sua
@@ -4226,7 +4445,7 @@ export default function App(){
   const irPara=id=>{setTela(id);window.scrollTo(0,0);};
   /** Ir de uma pendência ou atalho para onde ela se resolve. */
   const irParaAlvo=ir=>{
-    if(ir==="conexao"||ir==="categorias"||ir==="planoCad"){
+    if(ir==="conexao"||ir==="categorias"||ir==="cartoes"||ir==="planoCad"){
       setCadVista(ir==="planoCad"?"plano":ir); irPara("cad"); return;
     }
     irPara(ir);
@@ -4282,7 +4501,7 @@ export default function App(){
       )}
       <div className="flex">
       <BarraLateral tela={tela} onTela={irPara} revisar={paraRevisar.length}
-        confianca={confianca} onConexao={()=>irPara("cad")}/>
+        confianca={confianca} onConexao={()=>irParaAlvo("conexao")}/>
       <div className="min-w-0 flex-1">
       {/* Topo: no desktop, a seção e a pergunta que ela responde; no celular, a
           marca. Nos dois, o mês e o estado da gravação. */}
@@ -4422,33 +4641,6 @@ export default function App(){
         </Modal>
       )}
 
-      {showCartoes&&(
-        <Modal onClose={()=>setShowCartoes(false)}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-            <h3 style={{fontSize:"var(--fs-lead)",fontWeight:600,margin:0,color:C.text}}>Cartões</h3>
-            <button onClick={()=>setShowCartoes(false)} style={{background:"none",border:"none",cursor:"pointer",color:C.textMuted,fontSize:20}}>✕</button>
-          </div>
-          <p style={{fontSize:"var(--fs-small)",color:C.textMuted,margin:"0 0 14px",lineHeight:1.6}}>
-            Vêm do Open Finance. O apelido é seu e aparece no checklist no lugar do nome do banco.
-          </p>
-          {ofCartoes.length===0&&<EmptyState icon="💳">Nenhum cartão sincronizado ainda.</EmptyState>}
-          {ofCartoes.map(c=>(
-            <div key={c.accountId} style={{borderTop:`1px solid ${C.borderSoft}`,padding:"11px 0"}}>
-              <div style={{fontSize:"var(--fs-body)",color:C.text,fontWeight:500}}>
-                {c.nome}{c.ultimos&&<span style={{color:C.textMuted,fontWeight:400}}> · final {c.ultimos}</span>}
-              </div>
-              <div style={{fontSize:"var(--fs-meta)",color:C.textMuted,margin:"3px 0 7px"}}>
-                {c.limite>0&&<>limite {fmtBRL(c.limite)} · </>}
-                {c.fechamento&&<>fecha dia {c.fechamento} · </>}
-                {c.vencimento&&<>vence dia {c.vencimento}</>}
-              </div>
-              <input value={ajustes[chaveAjuste("CARTAO",c.accountId)]?.apelido||""}
-                onChange={e=>renomearCartao(c.accountId,e.target.value)}
-                placeholder="Apelido (ex.: Black do Caulin)" style={{...inp,maxWidth:280}}/>
-            </div>
-          ))}
-        </Modal>
-      )}
 
       {/* O padding inferior no mobile precisa vencer a barra fixa (56px) mais a
           safe area do iPhone, senao a ultima linha de cada tela fica embaixo dela. */}
@@ -4518,22 +4710,85 @@ export default function App(){
             onVerMes={m=>{const pm=projFuturo.porMes.find(x=>x.mesRef===m); if(pm) setParcelaMes(pm);}}/>
         )}
 
-        {/* CONFIGURAÇÕES */}
-        {/* Até a fatia 7, a Conexão é a barra do Open Finance acima da Config. */}
-        {tela==="cad"&&cadVista==="conexao"&&(
-          <BarraOpenFinance
-            temOF={temOF} ultimoSync={ultimoSync} pluggyEm={pluggyEm} erroSync={erroSync}
-            conexoes={conexoes}
-            conciliacao={conciliacao} faturasPendentes={faturasPendentes} pedindoSync={pedindoSync}
-            onAtualizar={pedirSync} onCartoes={()=>setShowCartoes(true)}
-            isMobile={isMobile}/>
-        )}
+        {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}
         {tela==="cad"&&(
-          <PainelConfig dict={dict} onDict={salvarDict}
+          <div className="mb-4 flex flex-wrap gap-1.5">
+            {[["plano","Plano"],["categorias","Categorias e dicionário"],["pessoas","Pessoas"],["cartoes","Cartões"],["conexao","Conexão"]].map(([k,l])=>(
+              <Chip key={k} on={cadVista===k} onClick={()=>setCadVista(k)}>{l}</Chip>
+            ))}
+          </div>
+        )}
+        {tela==="cad"&&(cadVista==="plano"||cadVista==="categorias"||cadVista==="pessoas")&&(
+          <PainelConfig secao={cadVista} dict={dict} onDict={salvarDict}
             pessoas={pessoas} onPessoas={salvarPessoas}
             usoDoDict={usoDoDict} isMobile={isMobile}
             cobertura={cobertura} mesRef={mesRef} onCategorizar={categorizar}
-            metas={metas} onMetas={salvarMetas}/>
+            metas={metas} onMetas={salvarMetas} onConfirmar={setConfirmar}/>
+        )}
+        {tela==="cad"&&cadVista==="cartoes"&&(
+          <div className={cn(CARTAO_E2,"max-w-[720px]")}>
+            <div className="text-strong font-semibold">Cartões</div>
+            <div className="text-small text-gf-text-dim">
+              Os do Open Finance entram sozinhos. O apelido é seu e aparece no lugar do nome do banco.
+            </div>
+            {ofCartoes.length===0&&<p className="mt-3 mb-0 text-small text-gf-text-muted">Nenhum cartão sincronizado ainda.</p>}
+            {ofCartoes.map(c=>(
+              <div key={c.accountId} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gf-border-soft py-3 last:border-b-0">
+                <div className="min-w-0 flex-1 basis-52">
+                  <div className="text-body font-medium">{c.nome}{c.ultimos&&<span className="font-normal text-gf-text-muted"> · final {c.ultimos}</span>}</div>
+                  <div className="text-meta text-gf-text-muted">
+                    {[c.limite>0?`limite ${fmtBRL(c.limite)}`:"",c.fechamento?`fecha dia ${c.fechamento}`:"",c.vencimento?`vence dia ${c.vencimento}`:""].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                <input value={ajustes[chaveAjuste("CARTAO",c.accountId)]?.apelido||""}
+                  onChange={e=>renomearCartao(c.accountId,e.target.value)} aria-label={`Apelido de ${c.nome}`}
+                  placeholder="Apelido (ex.: Black do Caulin)" style={{...(isMobile?inpM:inp),maxWidth:isMobile?undefined:260}}/>
+              </div>
+            ))}
+            <p className="mt-3 mb-0 text-meta text-gf-text-muted">
+              Cartão sem conexão é lançado à mão: Lançamentos › + Lançar › Compra em cartão sem conexão.
+            </p>
+          </div>
+        )}
+        {tela==="cad"&&cadVista==="conexao"&&(
+          <>
+            <div className={cn(CARTAO_E2,"mb-3.5")}>
+              <div className="text-strong font-semibold">Conexão com o banco</div>
+              <div className="text-small text-gf-text-dim">Três saltos até o número chegar aqui. Só o do meio é nosso.</div>
+              <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-3">
+                {[
+                  {t:"Banco → Pluggy",s:pluggyEm?`O Pluggy leu o banco ${tempoRelativo(pluggyEm)}`:"Sem registro",
+                    ok:hBanco!==null&&hBanco<24,nota:"No ritmo do Pluggy: daqui não dá para forçar."},
+                  {t:"Pluggy → planilha",s:ultimoSync?`Sincronizado ${tempoRelativo(ultimoSync)}`:"Nunca sincronizado",
+                    ok:!erroSync&&horasDesde(ultimoSync)!==null&&horasDesde(ultimoSync)<12,nota:"O Apps Script, 4 vezes por dia."},
+                  {t:"Planilha → app",s:"Lido ao abrir o app",ok:true,nota:"Recarregue a página para ler de novo."},
+                ].map(p=>(
+                  <div key={p.t} className="min-w-0 rounded-[11px] border border-gf-border-soft p-3">
+                    <div className={cn("flex items-center gap-1.5 text-small font-semibold",p.ok?"text-gf-green-600":"text-gf-amber-600")}>
+                      {p.ok?<Check className="size-3.5"/>:<TriangleAlert className="size-3.5"/>}{p.t}
+                    </div>
+                    <div className="mt-1 text-small">{p.s}</div>
+                    <div className="mt-0.5 text-meta text-gf-text-muted">{p.nota}</div>
+                  </div>
+                ))}
+              </div>
+              {conexoes.length>0&&(
+                <p className="mt-3 mb-0 text-small text-gf-text-dim">
+                  Para buscar as compras de hoje:{" "}
+                  {conexoes.map(it=>(
+                    <a key={it.itemId} href={linkMeuPluggy(it.itemId)} target="_blank" rel="noreferrer"
+                      className="text-gf-teal-600">atualizar {it.nome} no Meu Pluggy ↗</a>
+                  ))}, depois "Atualizar" abaixo.
+                </p>
+              )}
+            </div>
+            <BarraOpenFinance
+              temOF={temOF} ultimoSync={ultimoSync} pluggyEm={pluggyEm} erroSync={erroSync}
+              conexoes={conexoes}
+              conciliacao={conciliacao} faturasPendentes={faturasPendentes} pedindoSync={pedindoSync}
+              onAtualizar={pedirSync} onCartoes={()=>setCadVista("cartoes")}
+              isMobile={isMobile}/>
+          </>
         )}
 
         {/* CHECKLIST */}

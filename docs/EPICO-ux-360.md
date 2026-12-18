@@ -27,7 +27,7 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | F4 | Lançamentos: uma lista só, com "Para revisar" no topo | ✅ 18/12 |
 | F5 | Plano: o mês contra a regra, os tetos e a evolução (é a H4 do E1) | ✅ 18/12 |
 | F6 | Futuro: recorrentes, parcelas e reserva | ✅ 18/12 |
-| F7 | Cadastros: o plano com vigências, categorias, pessoas, cartões e conexão | ⬜ |
+| F7 | Cadastros: o plano com vigências, categorias, pessoas, cartões e conexão | ✅ 18/12 |
 
 > **Como as fatias foram feitas (18/12):** o Caulin deu autonomia total para construir as sete
 > fatias em sequência, cada uma testada (QA, lint, build e prints do modo local com o dezembro real)
@@ -126,6 +126,34 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 - Teste no modo local: encerrar o seguro baixou janeiro de R$ 3.343 para R$ 3.018 e tentou gravar
   uma linha a mais no `OF_AJUSTES`; desfazer voltou os dois. Nenhuma requisição ao Google.
 - Seção 27 do `qa-app.cjs`.
+
+### F7: Cadastros
+- **Cinco sub-abas:** Plano, Categorias e dicionário, Pessoas, Cartões e Conexão. O "Conexão ›" da
+  barra lateral e os avisos da tela Mês levam direto para a sub-aba certa.
+- **O plano é um cadastro de vigências.** Cada item (regra, aporte, meta da reserva, cada teto) mostra
+  o valor que vale no mês aberto, desde quando (ou "começa em jan/27") e o histórico. Mudar é "Nova
+  vigência": a partir de um mês, o valor e um motivo opcional. O motivo é o lugar do contexto da vida,
+  como texto livre. Vigência no mesmo mês de outra do mesmo item corrige a existente em vez de duplicar
+  (`gravarVigencia`). Apagar uma vigência pede confirmação, e os meses dela passam a seguir a anterior.
+- **A tabela crua da aba METAS continua**, recolhida em "avançado": é por ela que se corrige um "até"
+  ou uma linha que a planilha devolveu ilegível. Os avisos de linha inválida aparecem no topo do
+  cadastro.
+- **Cartões** saiu do modal escondido atrás de um botão e virou sub-aba. **Conexão** mostra os três
+  saltos (banco → Pluggy → planilha → app), cada um com a idade e o estado, e o link do Meu Pluggy, com
+  a barra do Open Finance embaixo.
+- Seção 28 do `qa-app.cjs`: histórico com o "até" calculado, vigência nova, correção no mesmo mês.
+- Teste no modo local: salvar uma vigência tentou regravar `METAS`, e a trava barrou. Nenhuma
+  requisição ao Google.
+
+### Achado durante as fatias: parcelas no mês errado
+Validando o Futuro contra os dados reais, duas falhas de dado que não eram de tela:
+- **A compra parcelada se partia em duas na projeção.** Agora a chave usa a data da compra. Corrigido
+  no app (problema 23 do `CLAUDE.md`).
+- **Duas parcelas da mesma compra caíam no mesmo mês.** O Itaú passou a datar a parcela de compra nova
+  no fim do mês anterior à fatura. Corrigido no Apps Script (problema 22), **mas ainda não enviado pelo
+  clasp**: até o push, a fatura em aberto de janeiro/27 mostra a 02/06 e a 03/06 de três compras de
+  novembro (SHEIN ×2, Mercado Livre). Depois do push, o primeiro sync recoloca cada parcela no mês
+  certo.
 
 ## Registro de decisões
 

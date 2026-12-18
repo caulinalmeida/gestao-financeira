@@ -16,7 +16,8 @@ App web de controle financeiro doméstico para duas pessoas (Caulin e Luanna) qu
 - **GitHub Pages** para hospedagem (necessário para OAuth funcionar — não funciona dentro de iframe/artifact do Claude.ai)
 - **Tailwind v4 + shadcn/ui** (componentes vendorizados em `src/components/ui/`, JSX puro)
 - A UI está **em migração**: tela migrada usa Tailwind, tela não migrada usa inline style. Os dois convivem de propósito e leem a **mesma paleta** — ver "Estilo visual"
-- Sem roteador — navegação por state (`tab`, `mesRef`)
+- Sem roteador — navegação por state (`tela`, `cadVista`, `mesRef`)
+- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?) e **Cadastros** (plano, categorias e dicionário, pessoas, cartões, conexão). Barra lateral no desktop, barra de baixo com as cinco primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
 
 ## Estrutura de arquivos
 
@@ -160,15 +161,15 @@ O app grava `pedido_sync = <timestamp>` em `OF_STATUS`; um gatilho de 5 min do A
 
 ### Categorias de lançamento
 - **RENDA** — só aparece no cálculo de renda, nunca em despesas
-- **DESPESA FIXA** / **DESPESA** — contas do dia a dia, lançadas manualmente na aba "Contas"
+- **DESPESA FIXA** / **DESPESA** — contas do dia a dia, lançadas manualmente em Lançamentos › + Lançar
 - **INVESTIMENTO** — aportes mensais, aba separada
 
 ### Cartão de crédito
 - Campo "Parcelas/Fixo" pode ser: `RECORRENTE` (assinaturas fixas tipo streaming), `PARCELADO` (compras parceladas, mostrar sufixo tipo `05/12`), `VARIÁVEL` (compras avulsas)
 - `PARCELADO` vem estruturado do Pluggy (`creditCardMetadata`), não mais de regex na descrição
 - No checklist, o cartão é agrupado por: **Fixos → Parcelados → Variáveis**, mostrando só o TOTAL de cada categoria (não item por item). Clicar no total abre um modal com o detalhamento item a item.
-- Os cartões vêm do Open Finance (`OF_CARTOES`). O usuário pode dar um **apelido** a cada um, que vence o nome do banco na exibição. Cartões sem conector continuam sendo lançados na aba "Manual".
-- O checklist mostra um card de "Total Fatura" por cada nome de cartão distinto que existir no mês.
+- Os cartões vêm do Open Finance (`OF_CARTOES`). O usuário pode dar um **apelido** a cada um, que vence o nome do banco na exibição. Cartões sem conector são lançados à mão (Lançamentos › + Lançar › Compra em cartão sem conexão). O apelido se edita em Cadastros › Cartões.
+- O total de cada fatura, e se ele confere com o banco, aparece no topo de Lançamentos.
 
 ### Natureza da transação (COMPRA / PAGAMENTO / ESTORNO)
 - **PAGAMENTO** (da fatura anterior) **fica FORA do total** — é assim que o banco calcula. Ignorar isso já causou uma divergência de R$ 5.645,77 num mês.
@@ -180,11 +181,11 @@ Marcar como **`ignorada`**, nunca deletar — o próximo sync a traria de volta.
 
 ### Checklist (a tela mais importante do app)
 Estrutura obrigatória, não simplificar:
-- Cards de resumo no topo: Renda total, Despesas Caulin, Despesas Luanna, Saldo Caulin, e um card de Total Fatura por cartão
+- **Desde o E2 (mockup aprovado em 18/12/2026), o resumo do mês mora na tela Mês**, não no topo do checklist: entrou, saiu, sobra prevista, o plano e o "falta pagar". O checklist (tela **Pagar**) começa direto nas duas colunas
 - Duas colunas lado a lado: Caulin | Luanna — cada uma mostrando SÓ os itens que dizem respeito àquela pessoa (valor já calculado, ÷2 se dividido)
 - Dentro de cada coluna: Investimentos → Contas → Cartão (com fixos/parcelados/variáveis agrupados por total, clicável)
 - Todo item tem checkbox de "pago". Marcar/desmarcar atualiza o "Saldo Caulin" em tempo real (Saldo = Renda Caulin − tudo que Caulin marcou como pago)
-- Checkboxes de pagamento existem **somente no Checklist**, nunca nas abas de Fatura/Parcelas/Contas/Investimentos (isso já foi pedido explicitamente para ser removido de lá)
+- Checkboxes de pagamento existem **somente no Checklist (Pagar)**, nunca em Lançamentos, Futuro ou qualquer outra tela (isso já foi pedido explicitamente para ser removido de lá)
 - Usa a fatura **FECHADA** — é o que efetivamente se vai pagar. **Exceção:** se o mês ainda não tem nenhuma transação `POSTED`, usa a **aberta**, com aviso na tela. Sem isso a seção Cartão do mês corrente ficava vazia, inútil justamente no mês que se está planejando. Mês já fechado continua idêntico.
 - Botão final "Copiar resumo para WhatsApp" — gera um texto formatado e copia pro clipboard
 
@@ -202,13 +203,13 @@ Estrutura obrigatória, não simplificar:
 > Variáveis) continua marcando cada linha por trás — é o que alimenta
 > `estaPago` e, por ele, o "Na mão".
 
-### Aba Parcelas
+### Parcelas (tela Futuro)
 Projeta as parcelas futuras a partir de `OF_TRANSACOES`, **sem armazenar nada novo**.
 - **O Itaú carimba o número da parcela na descrição** (`SAMSUNG NO ITAU 06/21`). `semSufixoParcela()` remove antes de qualquer agrupamento — sem isso cada parcela vira uma compra distinta e a projeção multiplica em cascata. Também impedia o dicionário de aprender parcelada, porque a chave mudava todo mês.
 - A projeção ancora na parcela conhecida de **maior número** e projeta uma por mês a partir dela
 - **Dedup obrigatório:** alguns bancos lançam todas as parcelas de uma vez. Como as reais já estão na lista, a âncora é a última e nada é projetado por cima — senão contaria dobrado.
 - **Compra quitada/antecipada não é projetada.** O banco agenda as parcelas futuras com antecedência; se ele está agendando (existe alguma parcela de `mesBase` em diante) e uma compra não tem nenhuma daqui para a frente, ela foi liquidada. Caso real: `SAMSUNG NO ITAU` 21x teve as parcelas 09 a 16 lançadas juntas em agosto, com três estornos `DESC ANTECIPA PARCELAS`, e sumiu da fatura. A condição "o banco está agendando" é a trava: num conjunto de dados sem nada futuro, ninguém é dado como quitado por engano.
-- A chave da compra arredonda o valor total para reais inteiros de propósito: R$ 100 em 3x vira 33,34 + 33,33 + 33,33, e o centavo não pode quebrar o agrupamento
+- A chave da compra usa a **data da compra** quando o Pluggy a manda (o Itaú não manda `valor_total`, e a 1ª parcela carrega os centavos). Sem ela, arredonda o valor total para reais inteiros: R$ 100 em 3x vira 33,34 + 33,33 + 33,33, e o centavo não pode quebrar o agrupamento. Na mesma chave, `mesmaCompra` separa compras da mesma loja e do mesmo dia pelo valor da parcela
 - Transação `ignorada` não compromete nada
 
 ### Dicionário de categorização automática
@@ -307,7 +308,7 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 - **Vigência:** para cada tipo+chave vale a linha de `mes_inicio` mais recente que já começou e não terminou (`metasVigentes()`). Por isso uma fase nova substitui a anterior **sem precisar fechar a antiga**, e a troca no mês da mudança é só uma linha com `mes_inicio` novo.
 - **Na REGRA, NEC e DES são TETOS e INV é PISO.** A soma não precisa dar 100, porque o que sobra é folga. Só soma acima de 100 é aviso.
 - `mes_inicio`/`mes_fim` são **texto** (`garantirAbas()` formata as colunas como `@`). Se alguém digitar uma data na planilha, `parseMesMeta()` ainda entende `01/04/2027`. O que não der para ler volta intacto e vira aviso no editor, em vez de virar "vale sempre" em silêncio.
-- **Os valores moram SÓ aqui**, nunca no código, porque o repositório é público. Editar pela Config do app. Editar direto na planilha só com o app fechado e F5 depois, porque o app reescreve a aba inteira na próxima edição.
+- **Os valores moram SÓ aqui**, nunca no código, porque o repositório é público. Editar em Cadastros › Plano ("Nova vigência"); a tabela crua da aba fica recolhida ali, em "avançado". Editar direto na planilha só com o app fechado e F5 depois, porque o app reescreve a aba inteira na próxima edição.
 - Fica **fora** da limpeza de histórico (`Limpeza.gs`): é configuração, não dado do mês.
 
 ### O mês contra o plano (`calcMetas`)
@@ -469,9 +470,9 @@ o olho. Dentro de `src/components/ui` valem, que é código vendorizado.
 
 As sete tabelas do app têm de 420 a 680px de largura mínima — num aparelho de 390px todas rolavam na horizontal, com os controles de edição nascendo fora da tela. Cada uma tem agora duas formas: `isMobile ? cartões : <table>`. São dois tipos de cartão, e a escolha entre eles é sobre o que a tela faz:
 
-- **`CardFatura`** — compacto, expande ao toque. A fatura é tela de **leitura** (o que é, quanto, de quem); editar é o caso raro. Expande no lugar em vez de abrir gaveta porque `DonoSelect` já abre o próprio modal, e overlay dentro de overlay briga por foco.
-- **`CardForm`** + `CampoCard` — tudo à vista (contas, investimentos, manuais, dicionário). São telas de **digitação**: quem abre já vem para editar, e esconder campo custaria um toque por lançamento.
-- `CardCompra` e as parcelas do mês são só leitura, então mostram tudo aberto.
+- **Lançamentos** vira uma lista de linhas compactas (descrição, `data · categoria · dono`, valor). Editar é tocar na linha: abre o `EditorLancamento` num `PainelResponsivo` (gaveta no celular, modal no desktop), com os campos daquela origem. Os filtros ficam atrás de um botão "Filtros · n".
+- **`CardForm`** + `CampoCard` — tudo à vista (dicionário, linhas da aba METAS). São telas de **digitação**: quem abre já vem para editar, e esconder campo custaria um toque por lançamento.
+- As telas Mês, Plano e Futuro não têm tabela: são cartões que empilham numa coluna.
 
 Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa em px porque disputam a coluna; no cartão cada um tem a linha inteira, e o padding de 6px vira alvo pequeno demais.
 
@@ -492,9 +493,10 @@ Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa e
 
 ## Épico em andamento
 
-**E2: Análise 360 de UX**, em [`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md), entre a H3 e a H4 do
-**E1: Metas e Reserva** ([`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md)). Uma história
-por vez: implementar, testar, registrar e entregar local. Commit e deploy só com o OK do Caulin.
+**E2: Análise 360 de UX**, em [`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md): as sete fatias (F1 a F7)
+foram construídas e commitadas localmente em 18/12/2026, com autonomia dada pelo Caulin; **deploy, push
+e `clasp push` só depois de ele validar.** A F5 é a H4 do **E1: Metas e Reserva**
+([`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md)), que segue para a H5 e a H6 (cofrinhos).
 
 ## Ideias para evoluir (backlog)
 
@@ -518,8 +520,8 @@ npm run telas -- <rodada> <mes>   # prints de todas as telas (precisa do dev rod
 
 ### Modo local: ver o app com dados reais sem tocar na planilha
 
-`http://localhost:5173/gestao-financeira/?local&tab=4&mes=2026-12` abre o app **sem login**, lendo
-`docs/privado/snapshot.json`. `tab` é o índice da aba (0 Fatura … 5 Config), e `mes` é o mês a abrir.
+`http://localhost:5173/gestao-financeira/?local&tela=pagar&mes=2026-12` abre o app **sem login**, lendo
+`docs/privado/snapshot.json`. `tela` é `mes`, `pagar`, `lanc`, `plano`, `futuro` ou `cad`, e `mes` é o mês a abrir.
 Uma faixa âmbar no topo avisa que o app está nesse modo.
 
 - **Nada é gravado.** `sheetsAppend`, `sheetsClear` e `sheetsUpdate` saem na primeira linha quando

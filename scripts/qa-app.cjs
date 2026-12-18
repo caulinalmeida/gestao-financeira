@@ -68,6 +68,7 @@ const alvos = [
   'function chaveRecorrente(', 'function recorrentesDoMes(', 'function compromissosFuturos(',
   'function pendenciasDoMes(',
   'function baseCartaoDoMes(', 'function mesesDaSerie(', 'function pontoDoPlano(', 'function proximaRegra(',
+  'function mesAnterior(', 'function vigenciasDe(', 'function gravarVigencia(',
   'function encerradosDe(', 'function parcelasDaPessoa(',
   'function unirLancamentos(', 'function ehRevisao(', 'function contaNoTotal(', 'function filtrarLancamentos(',
 ];
@@ -1502,6 +1503,31 @@ console.log('\n=== 27. Futuro: recorrentes encerrados e parcelas ===');
   eq('compra só de outra pessoa sai; sem dono fica', pp.map(c => c.chave), ['a', 'c']);
   eq('parte, falta da parte e pagas', [pp[0].parte, pp[0].faltaParte, pp[0].pagas], [100, 300, 7]);
   eq('sem dono vem marcada', [pp[1].semDono, pp[1].parte], [true, 0]);
+}
+
+// ── 28. Cadastros: o plano como vigências (UX 360, F7) ───────────────────────
+console.log('\n=== 28. Cadastros: vigências do plano ===');
+{
+  const metas = [
+    { id: 'a', tipo: 'REGRA', chave: 'NEC', valor: 50, mesInicio: '2027-01', mesFim: '', obs: '' },
+    { id: 'b', tipo: 'REGRA', chave: 'NEC', valor: 40, mesInicio: '2027-04', mesFim: '', obs: 'mudança' },
+    { id: 'c', tipo: 'REGRA', chave: 'DES', valor: 30, mesInicio: '2027-01', mesFim: '2027-06', obs: '' },
+    { id: 'd', tipo: 'TETO', chave: 'Mercado', valor: 700, mesInicio: '2027-01', mesFim: '', obs: '' },
+  ];
+  const h = ctx.vigenciasDe(metas, 'REGRA', 'NEC');
+  eq('do mais novo ao mais antigo', h.map(x => x.id), ['b', 'a']);
+  eq('a antiga vale até o mês antes da nova', h.map(x => x.ate), ['', '2027-03']);
+  eq('fim escrito na linha vale', ctx.vigenciasDe(metas, 'REGRA', 'DES')[0].ate, '2027-06');
+  eq('item sem nada: lista vazia', ctx.vigenciasDe(metas, 'TETO', 'Carro'), []);
+
+  const nova = ctx.gravarVigencia(metas, { tipo: 'TETO', chave: 'Mercado', valor: 800, mesInicio: '2027-05', obs: 'aumento' }, 'z');
+  eq('vigência nova entra como linha nova', nova.length, 5);
+  eq('  com o id dado e sem fim', [nova[4].id, nova[4].mesFim, nova[4].valor], ['z', '', 800]);
+  eq('  e o mês dela passa a valer o novo valor', ctx.metasVigentes(nova, '2027-05').tetos.Mercado, 800);
+  eq('  sem mudar o mês anterior', ctx.metasVigentes(nova, '2027-04').tetos.Mercado, 700);
+  const corrigida = ctx.gravarVigencia(metas, { tipo: 'REGRA', chave: 'NEC', valor: 45, mesInicio: '2027-04', obs: '' }, 'y');
+  eq('mesmo item no mesmo mês corrige em vez de duplicar', [corrigida.length, corrigida[1].valor, corrigida[1].obs], [4, 45, 'mudança']);
+  eq('não mexe na lista original', metas[1].valor, 40);
 }
 
 console.log('\n' + '='.repeat(52));
