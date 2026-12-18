@@ -67,6 +67,7 @@ const alvos = [
   'function fmtBRL0(', 'function rotuloRateio(', 'function secoesDaPessoa(', 'function progressoDaPessoa(',
   'function chaveRecorrente(', 'function recorrentesDoMes(', 'function compromissosFuturos(',
   'function pendenciasDoMes(',
+  'function unirLancamentos(', 'function ehRevisao(', 'function contaNoTotal(', 'function filtrarLancamentos(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -675,10 +676,7 @@ console.log('\n=== 14. ordenarLinhas (clique no cabeçalho) ===');
 console.log('\n=== 14c. COLS_* × ACESSORES_* ===');
 {
   const pares = [
-    ['COLS_FATURA', 'ACESSORES_FATURA'],
-    ['COLS_MANUAL', 'ACESSORES_MANUAL'],
-    ['COLS_CONTAS', 'ACESSORES_CONTAS'],
-    ['COLS_INVEST', 'ACESSORES_INVEST'],
+    ['COLS_LANC', 'ACESSORES_LANC'],
     ['COLS_PARC_MES', 'ACESSORES_PARC_MES'],
     ['COLS_COMPRAS', 'ACESSORES_COMPRAS'],
     ['COLS_METAS', 'ACESSORES_METAS'],
@@ -1372,6 +1370,49 @@ console.log('\n=== 24. O mês contado: progresso, recorrentes, futuro, pendênci
   eq('mês sem nada: nenhuma pendência', ctx.pendenciasDoMes({ revisar: 0, semDonoValor: 0 }), []);
   eq('sem dono sem transação nova ainda avisa', ctx.pendenciasDoMes({ revisar: 0, semDonoValor: 80 }).map(x => x.titulo), ['Lançamentos sem dono']);
   eq('fmtBRL0 arredonda e marca negativo', [ctx.fmtBRL0(2976.48), ctx.fmtBRL0(-60)], ['R$ 2.976', '−R$ 60']);
+}
+
+// ── 25. Lançamentos: uma lista só (épico UX 360, F4) ─────────────────────────
+// Cinco origens numa lista. O que importa: a soma bate com o que cada tela
+// antiga somava, pagamento e ignorada ficam fora, entrada não vira saída.
+console.log('\n=== 25. Lançamentos: origens, revisão e filtros ===');
+{
+  const fechada = [
+    { id: 't1', data: '05/11/2026', nome: 'MERCADO X', valor: 200, dono: 'Dividido', parcelas: 'VARIÁVEL', cartao: 'Itaú' },
+    { id: 't2', data: '06/11/2026', nome: 'PAGAMENTO FATURA', valor: -900, dono: '', natureza: 'PAGAMENTO', cartao: 'Itaú' },
+    { id: 't3', data: '07/11/2026', nome: 'LOJA NOVA', valor: 80, dono: '', isNew: true, cartao: 'Itaú' },
+    { id: 't4', data: '08/11/2026', nome: 'SHOW', valor: 120, dono: 'Rafael', ignorada: true, cartao: 'Itaú' },
+  ];
+  const aberta = [{ id: 't5', data: '20/11/2026', nome: 'PADARIA', valor: 30, dono: 'Caulin', cartao: 'Itaú' }];
+  const contas = [
+    { id: 'c1', transacao: 'Aluguel', valor: '2.000,00', dono: 'Dividido', tipo: 'DESPESA FIXA' },
+    { id: 'c2', transacao: 'Salário', valor: '5000', dono: 'Caulin', tipo: 'RENDA' },
+  ];
+  const invest = [{ id: 'i1', descricao: 'Tesouro', valor: '300', dono: 'Caulin' }];
+  const manual = [{ id: 'm1', data: '10/11', nome: 'Nubank X', valor: 50, dono: 'Caulin', cartao: 'Nubank' }];
+  const L = ctx.unirLancamentos({ fechada, aberta, legado: [], manual, contas, invest, dict: [], pessoa: 'Caulin' });
+  eq('uma linha por lançamento, com chave por origem', L.map(l => l.k),
+    ['TX|t1', 'TX|t2', 'TX|t3', 'TX|t4', 'TX|t5', 'MAN|m1', 'CONTA|c1', 'CONTA|c2', 'INV|i1']);
+  eq('fechada e aberta viram status legível', L.filter(l => l.origem === 'cartao').map(l => l.status),
+    ['fechada', 'fechada', 'fechada', 'fechada', 'aberta']);
+  eq('valor BR da conta é lido como número', L.find(l => l.k === 'CONTA|c1').valor, 2000);
+  eq('sua parte segue o rateio', L.find(l => l.k === 'CONTA|c1').parte, 1000);
+  eq('renda vira entrada, sem categoria de gasto', [L.find(l => l.k === 'CONTA|c2').origem, L.find(l => l.k === 'CONTA|c2').categoria], ['entrada', '']);
+  eq('investimento é da categoria Investimento', L.find(l => l.k === 'INV|i1').categoria, 'Investimento');
+  eq('só a transação nova e viva vai para revisão', L.filter(ctx.ehRevisao).map(l => l.k), ['TX|t3']);
+  eq('pagamento e ignorada não contam', L.filter(l => !ctx.contaNoTotal(l)).map(l => l.k), ['TX|t2', 'TX|t4']);
+
+  const F = { saida: 'saidas', origem: 'todas', status: 'todos', dono: 'todos', cat: '', q: '', ignoradas: false, pagamentos: false };
+  const ks = f => ctx.filtrarLancamentos(L, { ...F, ...f }).map(l => l.k);
+  eq('saídas: sem entrada, sem pagamento, sem ignorada', ks({}), ['TX|t1', 'TX|t3', 'TX|t5', 'MAN|m1', 'CONTA|c1', 'INV|i1']);
+  eq('entradas: só a renda', ks({ saida: 'entradas' }), ['CONTA|c2']);
+  eq('mostrar pagamentos e ignoradas traz os dois', ks({ pagamentos: true, ignoradas: true }).length, 8);
+  eq('filtro por status', ks({ status: 'aberta' }), ['TX|t5']);
+  eq('filtro por dono olha os participantes', ks({ dono: 'Luanna' }), ['TX|t1', 'CONTA|c1']);
+  eq('busca ignora acento e caixa', ks({ q: 'aluguél' }), ['CONTA|c1']);
+  eq('filtro por origem', ks({ origem: 'manual' }), ['MAN|m1']);
+  const soma = ctx.filtrarLancamentos(L, F).filter(ctx.contaNoTotal).reduce((a, l) => a + l.valor, 0);
+  eq('total das saídas = contas + cartão + manual + invest', soma, 200 + 80 + 30 + 50 + 2000 + 300);
 }
 
 console.log('\n' + '='.repeat(52));

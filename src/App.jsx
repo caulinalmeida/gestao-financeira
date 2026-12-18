@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useSyncExternalStore } from "react";
 import { CalendarDays, TrendingUp, CircleCheckBig, List, Target, SlidersHorizontal,
-         Check, TriangleAlert, Info, Copy, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, X } from "lucide-react";
+         Check, TriangleAlert, Info, Copy, Plus, Search, ChevronLeft, ChevronRight, ChevronDown, ArrowUp, ArrowDown, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 
@@ -785,6 +785,77 @@ function pendenciasDoMes(e){
   return out.sort((a,b)=>ordem[a.nivel]-ordem[b.nivel]);
 }
 
+/**
+ * Lançamentos: tudo o que entrou e saiu no mês, numa lista só.
+ *
+ * Antes eram quatro abas com tabelas diferentes (Fatura, Contas, Investimentos,
+ * Manual), e "quanto gastei com mercado?" exigia somar de cabeça. Cada linha
+ * aqui é normalizada para os mesmos campos, com a categoria e a parte da
+ * pessoa já calculadas — e guarda em `ref` a linha original, que é o que a
+ * edição altera. `k` é única e estável enquanto a sessão durar.
+ *
+ * A renda (conta do tipo RENDA) vira `origem:"entrada"`: entra e sai são
+ * perguntas diferentes, e a tela separa as duas.
+ */
+function unirLancamentos(e){
+  const{fechada,aberta,legado,manual,contas,invest,dict,pessoa}=e;
+  const out=[];
+  const ROT={cartao:"Cartão",manual:"Manual",conta:"Conta",invest:"Investimento",entrada:"Entrada"};
+  const push=o=>{
+    const valor=typeof o.valor==="number"?o.valor:parseBRL(o.valor);
+    const c=o.origem==="entrada"?{categoria:""}
+      :o.forcada?{categoria:o.forcada}:categoriaDe(o.texto,dict,o.obs);
+    out.push({...o,valor,parte:valorDe(valor,o.dono,pessoa),
+      categoria:c.categoria,grupo:CATEGORIAS[c.categoria]||"",
+      origemRotulo:o.origem==="cartao"?(o.cartao||"Cartão"):ROT[o.origem],
+      natureza:o.natureza||"COMPRA",ignorada:!!o.ignorada,isNew:!!o.isNew});
+  };
+  const tx=(status)=>r=>push({k:"TX|"+r.id,origem:"cartao",status,data:r.data,texto:r.nome,
+    valor:r.valor,dono:r.dono,obs:r.obs,cartao:r.cartao,parcela:r.parcela,classificacao:r.parcelas,
+    natureza:r.natureza,ignorada:r.ignorada,isNew:r.isNew,ref:r});
+  (fechada||[]).forEach(tx("fechada"));
+  (aberta||[]).forEach(tx("aberta"));
+  (legado||[]).forEach(r=>push({k:"LEG|"+r.id,origem:"cartao",status:"fechada",legado:true,data:r.data,
+    texto:r.nome,valor:r.valor,dono:r.dono,obs:r.obs,cartao:r.cartao,parcela:r.parcela,
+    classificacao:r.parcelas,ref:r}));
+  (manual||[]).forEach(r=>push({k:"MAN|"+r.id,origem:"manual",data:r.data,texto:r.nome,valor:r.valor,
+    dono:r.dono,obs:r.obs,cartao:r.cartao,parcela:r.parcela,classificacao:r.parcelas,ref:r}));
+  (contas||[]).forEach(r=>push({k:"CONTA|"+r.id,origem:r.tipo==="RENDA"?"entrada":"conta",data:r.data,
+    texto:r.transacao,valor:r.valor,dono:r.dono,obs:r.obs,tipo:r.tipo,
+    forcada:r.tipo==="INVESTIMENTO"?"Investimento":"",ref:r}));
+  (invest||[]).forEach(r=>push({k:"INV|"+r.id,origem:"invest",texto:r.descricao,valor:r.valor,
+    dono:r.dono,obs:r.obs,forcada:"Investimento",ref:r}));
+  return out;
+}
+
+/** Transação do cartão que o app não sabe de quem é: vai para "Para revisar". */
+function ehRevisao(l){
+  return l.isNew&&!l.ignorada&&l.natureza!=="PAGAMENTO";
+}
+/** O que conta no total: como o banco, sem pagamento de fatura e sem ignorada. */
+function contaNoTotal(l){
+  return !l.ignorada&&l.natureza!=="PAGAMENTO";
+}
+
+/**
+ * Os filtros da tela. `saida` separa saídas de entradas; pagamento de fatura
+ * e ignorada só aparecem quando pedidos, como antes na Fatura.
+ */
+function filtrarLancamentos(linhas,f){
+  const q=normalize(f.q||"");
+  return linhas.filter(l=>{
+    if((l.origem==="entrada")!==(f.saida==="entradas")) return false;
+    if(!f.ignoradas&&l.ignorada) return false;
+    if(!f.pagamentos&&l.natureza==="PAGAMENTO") return false;
+    if(f.origem&&f.origem!=="todas"&&l.origem!==f.origem) return false;
+    if(f.status&&f.status!=="todos"&&l.status!==f.status) return false;
+    if(f.dono&&f.dono!=="todos"&&!participantes(l.dono).includes(f.dono)) return false;
+    if(f.cat&&l.categoria!==f.cat) return false;
+    if(q&&!normalize(`${l.texto} ${l.obs||""} ${l.cartao||""}`).includes(q)) return false;
+    return true;
+  });
+}
+
 // ── Open Finance ──────────────────────────────────────────────────────────────
 // Abas OF_* são escritas SÓ pelo Apps Script; o app apenas lê. As decisões do
 // usuário (dono, classificação, obs, ignorada) vivem em OF_AJUSTES, escrita SÓ
@@ -1383,48 +1454,6 @@ function PainelResponsivo({isMobile,onClose,titulo,descricao,children,wide}){
   );
 }
 
-/**
- * Ordenação no mobile, onde não existe cabeçalho de tabela para clicar.
- *
- * Sem isso, virar as tabelas em cartões levaria junto a ordenação — que foi
- * pedida explicitamente e some sem aviso. Fala o mesmo protocolo do `Thead`
- * (`sort` = {col,dir}), mas usa `definir` em vez de `toggle`: aqui a coluna e a
- * direção são dois controles, e ciclar asc→desc→nenhum num select confundiria.
- */
-/**
- * Classes do chip de dono. Mesma convenção de cor do checklist — teal é Caulin,
- * roxo é Luanna — porque é o que deixa a fatura escaneável sem ler linha a linha.
- * Divisão e terceiros ficam neutros de propósito: pintar tudo tira o contraste.
- */
-function classeDono(dono){
-  const p=participantes(dono);
-  if(p.length===1&&p[0]==="Caulin") return "border-gf-teal-100 bg-gf-teal-50 text-gf-teal-600";
-  if(p.length===1&&p[0]==="Luanna") return "border-gf-purple-100 bg-gf-purple-50 text-gf-purple-600";
-  return "border-gf-border bg-gf-surface text-gf-text-dim";
-}
-
-/**
- * Cabeçalho de tela: título e mês de um lado, ações do outro.
- *
- * Antes era uma linha só com `justify-between`. No celular os botões venciam a
- * disputa por espaço e o título quebrava no meio da frase — "Contas e" numa
- * linha, "renda SETEMBRO 2026" na outra. Agora empilha: título inteiro em cima,
- * ações numa linha própria, cada uma com metade da largura e 40px de alvo.
- */
-function CabecalhoTela({titulo,sub,children}){
-  return(
-    <div className="mb-3 flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between md:gap-3">
-      <div className="min-w-0">
-        <div className="text-strong font-semibold text-gf-text">{titulo}</div>
-        {sub&&<div className="mt-0.5 text-meta text-gf-text-muted">{sub}</div>}
-      </div>
-      <div className="flex shrink-0 gap-2 [&>button]:min-h-10 [&>button]:flex-1 [&>button]:justify-center md:[&>button]:min-h-0 md:[&>button]:flex-none">
-        {children}
-      </div>
-    </div>
-  );
-}
-
 /** Um campo rótulado dentro de um cartão de formulário. `largo` ocupa as duas colunas. */
 function CampoCard({label,largo,children}){
   return(
@@ -1457,6 +1486,14 @@ function CardForm({children,onRemover,rodape}){
   );
 }
 
+/**
+ * Ordenação no mobile, onde não existe cabeçalho de tabela para clicar.
+ *
+ * Sem isso, virar as tabelas em cartões levaria junto a ordenação — que foi
+ * pedida explicitamente e some sem aviso. Fala o mesmo protocolo do `Thead`
+ * (`sort` = {col,dir}), mas usa `definir` em vez de `toggle`: aqui a coluna e a
+ * direção são dois controles, e ciclar asc→desc→nenhum num select confundiria.
+ */
 function BarraOrdenacao({cols,sort,definir}){
   const opcoes=cols.filter(Boolean);          // a coluna de ações tem rótulo ""
   const col=sort?sort.col:"";
@@ -1777,32 +1814,12 @@ function BarraOpenFinance({temOF,ultimoSync,pluggyEm,erroSync,conciliacao,fatura
   );
 }
 
-const COLS_FATURA=["Data","Descrição","Cartão","Valor","Dono","Classificação","Obs",""];
-const ACESSORES_FATURA={
-  // A tabela fechada mistura Open Finance com linhas legadas, que podem ter
-  // guardado a data noutro formato. chaveData nivela antes de comparar.
-  "Data":r=>chaveData(r.data),"Descrição":r=>r.nome,"Cartão":r=>r.cartao,"Valor":r=>r.valor,
-  "Dono":r=>r.dono,"Classificação":r=>r.parcelas,"Obs":r=>r.obs,
-};
-
-const COLS_MANUAL=["Data","Descrição","Valor","Cartão","Dono","Classificação","Obs",""];
-const ACESSORES_MANUAL={
-  // Aqui a data costuma ser "dd/mm" digitado por você, mas pode ser completa.
-  "Data":r=>chaveData(r.data),"Descrição":r=>r.nome,"Valor":r=>r.valor,
-  "Cartão":r=>r.cartao,"Dono":r=>r.dono,"Classificação":r=>r.parcelas,"Obs":r=>r.obs,
-};
-
-const COLS_CONTAS=["Transação","Valor (R$)","Dono","Tipo","Obs",""];
-const ACESSORES_CONTAS={
-  // Valor é string BR ("1.250,00"): sem parseBRL ordenaria como texto.
-  "Transação":r=>r.transacao,"Valor (R$)":r=>parseBRL(r.valor),
-  "Dono":r=>r.dono,"Tipo":r=>r.tipo,"Obs":r=>r.obs,
-};
-
-const COLS_INVEST=["Descrição","Valor (R$)","Dono","Onde",""];
-const ACESSORES_INVEST={
-  "Descrição":r=>r.descricao,"Valor (R$)":r=>parseBRL(r.valor),
-  "Dono":r=>r.dono,"Onde":r=>r.obs,
+// Lançamentos: a lista única do mês (fatura, contas, manuais e investimentos).
+const COLS_LANC=["Data","Descrição","Categoria","Dono","Origem","Valor","Sua parte"];
+const ACESSORES_LANC={
+  // chaveData nivela ISO do Open Finance com o "dd/mm" das linhas manuais.
+  "Data":r=>chaveData(r.data),"Descrição":r=>r.texto,"Categoria":r=>r.categoria,
+  "Dono":r=>rotuloDono(r.dono),"Origem":r=>r.origemRotulo,"Valor":r=>r.valor,"Sua parte":r=>r.parte,
 };
 
 const COLS_PARC_MES=["Compra","Cartão","Parcela","Valor",""];
@@ -1811,257 +1828,6 @@ const ACESSORES_PARC_MES={
 };
 
 /** Tabela de fatura. Serve tanto para Open Finance quanto para linhas legadas. */
-/**
- * Uma transação da fatura, no mobile.
- *
- * A tabela tem 8 colunas e 680px de largura mínima: num aparelho de 390px ela
- * rola inteira na horizontal e os controles de edição nascem fora da tela. O
- * cartão fechado responde a pergunta comum — o que é, quanto, de quem — em
- * três linhas; editar é o caso raro e só aparece ao tocar.
- *
- * Expande no lugar em vez de abrir gaveta: `DonoSelect` já abre o próprio modal
- * de "dividir entre", e overlay dentro de overlay briga por foco. De quebra,
- * dá para abrir duas linhas e comparar.
- */
-function CardFatura({r,pessoas,onCampo,onIgnorar,onAprender,onLegado,onRemoverLegado}){
-  const [aberto,setAberto]=useState(false);
-  const leg=r.origem==="LEGADO";
-  const pag=r.natureza==="PAGAMENTO";
-  const semDono=!r.dono&&!pag&&!r.ignorada;
-  // A fatura do Open Finance e a linha legada gravam campos com nomes diferentes.
-  const set=(campoOF,campoLeg,v)=>leg?onLegado(r.id,campoLeg,v):onCampo(r,campoOF,v);
-  const rotulo="mb-1 block text-micro uppercase tracking-wide text-gf-text-muted";
-
-  return(
-    <div className={cn("rounded-xl border",
-      r.isNew?"border-gf-amber-100 bg-gf-amber-50/40":"border-gf-border-soft bg-gf-surface-alt",
-      r.ignorada&&"opacity-45")}>
-
-      <button onClick={()=>setAberto(a=>!a)} aria-expanded={aberto}
-        className="flex w-full items-start gap-2.5 p-3 text-left">
-        <div className="min-w-0 flex-1">
-          <div className={cn("line-clamp-2 text-body leading-snug font-medium break-words text-gf-text",r.ignorada&&"line-through")}>
-            {r.nome}
-          </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-micro text-gf-text-muted">
-            <span>{dataCurta(r.data)||r.data}</span>
-            {r.cartao&&<><span>·</span><span>{r.cartao}</span></>}
-            {r.parcela&&<><span>·</span><span>{r.parcela}</span></>}
-            {pag&&<span className="text-gf-blue-600">pagamento</span>}
-            {r.natureza==="ESTORNO"&&<span className="text-gf-green-600">estorno</span>}
-            {leg&&<span>legado</span>}
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1">
-            <span className={cn("rounded-full border px-1.5 py-px text-micro",
-              semDono
-                ?"border-gf-amber-100 bg-gf-amber-50 font-semibold text-gf-amber-600"
-                :classeDono(r.dono))}>
-              {r.dono?rotuloDono(r.dono):"sem dono"}
-            </span>
-            {/* VARIÁVEL é o padrão e não informa nada — mostrar em toda linha só
-                diluía os chips que importam. Continua editável ao expandir. */}
-            {!pag&&r.parcelas&&r.parcelas!=="VARIÁVEL"&&(
-              <span className="rounded-full border border-gf-border bg-gf-surface px-1.5 py-px text-micro text-gf-text-dim">
-                {r.parcelas}
-              </span>
-            )}
-            {r.obs&&<span className="min-w-0 truncate text-micro text-gf-text-muted">{r.obs}</span>}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className={cn("text-body font-semibold tabular-nums",
-            r.valor<0?"text-gf-green-600":"text-gf-text")}>{fmtBRL(r.valor)}</span>
-          <ChevronDown className={cn("size-4 shrink-0 text-gf-text-muted transition-transform",aberto&&"rotate-180")}/>
-        </div>
-      </button>
-
-      {aberto&&(
-        <div className="border-t border-gf-border-soft p-3 pt-2.5">
-          <div className="grid grid-cols-1 gap-2.5">
-            <div>
-              <span className={rotulo}>Dono</span>
-              <DonoSelect value={r.dono} pessoas={pessoas} width="100%"
-                onChange={v=>set("dono","dono",v)}
-                style={{minHeight:40,opacity:pag?0.4:1,borderColor:semDono?C.amber100:C.border}}/>
-            </div>
-            <div>
-              <span className={rotulo}>Classificação</span>
-              <select value={r.parcelas} disabled={pag}
-                onChange={e=>set("classificacao","parcelas",e.target.value)}
-                style={{...sel,width:"100%",minHeight:40,opacity:pag?0.4:1}}>
-                {PARC_OPTS.map(d=><option key={d}>{d}</option>)}
-              </select>
-            </div>
-            <div>
-              <span className={rotulo}>Observação</span>
-              <input value={r.obs} disabled={pag} placeholder="—"
-                onChange={e=>set("obs","obs",e.target.value)}
-                style={{...inp,width:"100%",minHeight:40,opacity:pag?0.4:1}}/>
-            </div>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {!leg&&r.isNew&&r.dono&&(
-              <Btn small onClick={()=>onAprender(r)} title="Salvar no dicionário"
-                style={{minHeight:40,color:C.green600,borderColor:C.green100,background:C.green50}}>Aprender</Btn>
-            )}
-            <span className="flex-1"/>
-            {leg
-              ?<Btn danger small style={{minHeight:40}} onClick={()=>onRemoverLegado(r.id)}>✕ Remover</Btn>
-              :<Btn small danger={!r.ignorada} style={{minHeight:40}}
-                  title={r.ignorada?"Voltar a contar":"Ignorar — sai dos totais"}
-                  onClick={()=>onIgnorar(r,!r.ignorada)}>
-                  {r.ignorada?"↩ Voltar a contar":"🚫 Ignorar"}
-                </Btn>}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TabelaFatura({titulo,subtitulo,linhas,isMobile,pessoas,filtro,setFiltro,
-  mostrarIgnoradas,setMostrarIgnoradas,mostrarPagamentos,setMostrarPagamentos,
-  onCampo,onIgnorar,onAprender,onLegado,onRemoverLegado}){
-
-  const [sort,toggleSort,definirSort]=useSort();
-  const filtros=["TODOS","PARCELADO","RECORRENTE","VARIÁVEL","NOVO"];
-  const vis=ordenarLinhas(
-    linhas.filter(r=>filtro==="TODOS"?true:filtro==="NOVO"?r.isNew:r.parcelas===filtro),
-    sort,ACESSORES_FATURA);
-  const novos=linhas.filter(r=>r.isNew).length;
-  const semDono=linhas.filter(r=>!r.dono&&!r.ignorada&&r.natureza!=="PAGAMENTO").length;
-  const total=totalFatura(linhas);
-
-  return(
-    <div style={card}>
-      {/* Título e total dividem a mesma linha também no celular. Empilhados, os
-          dois somavam quatro fileiras antes de qualquer transação aparecer. */}
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-strong font-semibold text-gf-text">{titulo}</span>
-            {novos>0&&<Badge color="new">{novos} para revisar</Badge>}
-          </div>
-          <div className="mt-0.5 text-meta leading-snug text-gf-text-muted">
-            {linhas.length} lançamentos · {subtitulo}
-          </div>
-        </div>
-        <div className="shrink-0 text-right">
-          <div className="text-title font-bold tracking-tight tabular-nums text-gf-text md:text-title">{fmtBRL(total)}</div>
-          <div className="text-micro text-gf-text-muted">total da fatura</div>
-        </div>
-      </div>
-
-      {semDono>0&&(
-        <div style={{fontSize:"var(--fs-small)",color:C.amber600,background:C.amberSoft,border:`1px solid ${C.amber100}`,padding:"7px 10px",borderRadius:8,marginBottom:10}}>
-          {semDono} lançamento(s) sem dono — <strong>não entram no checklist</strong> até você classificar.
-        </div>
-      )}
-
-      {/* Uma fileira só, rolando na horizontal no celular. Antes eram duas linhas
-          de chips mais uma de checkboxes: somadas ao aviso de fatura pendente, a
-          primeira transação só aparecia depois de rolar a tela inteira. Rolagem
-          horizontal aqui é legítima — são chips independentes, e o que rola é a
-          fileira, não a página. */}
-      <div className="mb-2.5 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:overflow-visible md:pb-0">
-        {filtros.map(f=>(
-          <button key={f} onClick={()=>setFiltro(f)}
-            className={cn("gf-btn shrink-0 rounded-full border px-3 py-1.5 text-meta transition-colors",
-              filtro===f
-                ?"border-gf-teal-100 bg-gf-teal-50 font-bold text-gf-teal-600"
-                :"border-gf-border font-medium text-gf-text-dim")}>{f}</button>
-        ))}
-        <span className="mx-0.5 w-px shrink-0 self-stretch bg-gf-border" aria-hidden="true"/>
-        {/* Deixaram de ser checkbox: um quadradinho de 13px era o menor alvo da
-            tela. Como chip, ficam do tamanho dos filtros e em cor própria, para
-            não parecerem mais um filtro de classificação. */}
-        {[["ignoradas",mostrarIgnoradas,setMostrarIgnoradas],
-          ["pagamentos",mostrarPagamentos,setMostrarPagamentos]].map(([rot,val,set])=>(
-          <button key={rot} onClick={()=>set(!val)} aria-pressed={val}
-            className={cn("gf-btn shrink-0 rounded-full border px-3 py-1.5 text-meta transition-colors",
-              val
-                ?"border-gf-blue-100 bg-gf-blue-50 font-semibold text-gf-blue-600"
-                :"border-gf-border font-medium text-gf-text-muted")}>
-            <span className="inline-block w-2.5 text-center">{val?"✓":"+"}</span> {rot}
-          </button>
-        ))}
-      </div>
-
-      {isMobile?(
-        <>
-          <BarraOrdenacao cols={COLS_FATURA} sort={sort} definir={definirSort}/>
-          <div className="grid grid-cols-1 gap-2">
-            {vis.map(r=>(
-              <CardFatura key={r.id} r={r} pessoas={pessoas}
-                onCampo={onCampo} onIgnorar={onIgnorar} onAprender={onAprender}
-                onLegado={onLegado} onRemoverLegado={onRemoverLegado}/>
-            ))}
-          </div>
-        </>
-      ):(
-      <div style={{overflowX:"auto"}}>
-        <table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:680}}>
-          <Thead cols={COLS_FATURA} sort={sort} toggle={toggleSort}/>
-          <tbody>
-            {vis.map(r=>{
-              const leg=r.origem==="LEGADO";
-              const pag=r.natureza==="PAGAMENTO";
-              return(
-                <tr key={r.id} style={{
-                  background:r.ignorada?"transparent":r.isNew?C.amberSoft:"transparent",
-                  opacity:r.ignorada?0.42:1}}>
-                  <td style={{...td,color:C.textMuted,whiteSpace:"nowrap"}}>{dataCurta(r.data)||r.data}</td>
-                  <td style={td}>
-                    <div style={{fontWeight:500,textDecoration:r.ignorada?"line-through":"none"}}>{r.nome}</div>
-                    <div style={{fontSize:"var(--fs-micro)",color:C.textMuted,display:"flex",gap:6}}>
-                      {r.parcela&&<span>{r.parcela}</span>}
-                      {pag&&<span style={{color:C.blue600}}>pagamento</span>}
-                      {r.natureza==="ESTORNO"&&<span style={{color:C.green600}}>estorno</span>}
-                      {leg&&<span style={{color:C.textMuted}}>legado</span>}
-                    </div>
-                  </td>
-                  <td style={{...td,color:C.textDim,whiteSpace:"nowrap",fontSize:"var(--fs-meta)"}}>{r.cartao||"—"}</td>
-                  <td style={{...td,fontWeight:600,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",
-                    color:r.valor<0?C.green600:C.text}}>{fmtBRL(r.valor)}</td>
-                  <td style={{...td,minWidth:96}}>
-                    <DonoSelect value={r.dono} pessoas={pessoas} width="100%"
-                      onChange={v=>leg?onLegado(r.id,"dono",v):onCampo(r,"dono",v)}
-                      style={{opacity:pag?0.4:1,borderColor:!r.dono&&!pag?C.amber100:C.border}}/>
-                  </td>
-                  <td style={{...td,minWidth:96}}>
-                    <select value={r.parcelas} disabled={pag}
-                      onChange={e=>leg?onLegado(r.id,"parcelas",e.target.value):onCampo(r,"classificacao",e.target.value)}
-                      style={{...sel,width:"100%",opacity:pag?0.4:1}}>{PARC_OPTS.map(d=><option key={d}>{d}</option>)}</select>
-                  </td>
-                  <td style={{...td,minWidth:76}}>
-                    <input value={r.obs} disabled={pag}
-                      onChange={e=>leg?onLegado(r.id,"obs",e.target.value):onCampo(r,"obs",e.target.value)}
-                      style={{...inp,width:"100%",opacity:pag?0.4:1}}/>
-                  </td>
-                  {/* nowrap + wrap nos botoes: o "Aprender" so' aparece em linha
-                      nova quando nao cabe ao lado, em vez de empurrar a coluna. */}
-                  <td style={{...td,whiteSpace:"nowrap"}}><div style={{display:"flex",gap:4,flexWrap:"wrap",justifyContent:"flex-end"}}>
-                    {!leg&&r.isNew&&r.dono&&(
-                      <Btn small onClick={()=>onAprender(r)} title="Salvar no dicionário"
-                        style={{color:C.green600,borderColor:C.green100,background:C.green50}}>Aprender</Btn>
-                    )}
-                    {leg
-                      ?<Btn danger small title="Remover" onClick={()=>onRemoverLegado(r.id)}>✕</Btn>
-                      :<Btn small danger={!r.ignorada} title={r.ignorada?"Voltar a contar":"Ignorar — sai dos totais"}
-                          onClick={()=>onIgnorar(r,!r.ignorada)}>{r.ignorada?"↩":"🚫"}</Btn>}
-                  </div></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      )}
-      {vis.length===0&&<EmptyState icon="🔍">Nenhum lançamento com esse filtro.</EmptyState>}
-    </div>
-  );
-}
-
 // Modal de confirmação — substitui as deleções instantâneas sem aviso.
 function ConfirmModal({titulo,texto,onConfirm,onClose}){
   return(
@@ -2903,6 +2669,404 @@ function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,onIr}){
   );
 }
 
+/** Chip de filtro, ligado ou desligado. */
+function Chip({on,onClick,children,cor}){
+  return(
+    <button onClick={onClick} aria-pressed={on}
+      className={cn("gf-btn min-h-8 shrink-0 rounded-full border px-3 text-meta transition-colors",
+        on?(cor==="blue"?"border-gf-blue-100 bg-gf-blue-50 font-semibold text-gf-blue-600"
+              :"border-gf-teal-100 bg-gf-teal-50 font-semibold text-gf-teal-600")
+          :"border-gf-border font-medium text-gf-text-dim")}>{children}</button>
+  );
+}
+
+/** Rótulo de onde veio a linha, com o que importa sobre ela (cartão, fixa…). */
+function EtiquetaOrigem({l}){
+  const txt=l.origem==="cartao"?(l.cartao||"Cartão")+(l.legado?" · antigo":"")
+    :l.origem==="conta"?(l.tipo==="DESPESA FIXA"?"Conta fixa":l.tipo==="INVESTIMENTO"?"Conta · investimento":"Conta")
+    :l.origemRotulo;
+  return(
+    <span className={cn("inline-block max-w-full truncate rounded-md px-1.5 py-px align-middle text-micro font-bold",
+      l.origem==="cartao"?"bg-gf-blue-50 text-gf-blue-600":"bg-gf-surface-alt text-gf-text-dim")}>{txt}</span>
+  );
+}
+
+/** Marcas pequenas ao lado da descrição: parcela, estorno, em aberto… */
+function MarcasLancamento({l}){
+  const tag="rounded-md px-1.5 py-px text-micro font-bold";
+  return(
+    <>
+      {l.parcela&&<span className={cn(tag,"bg-gf-surface-alt text-gf-text-dim")}>{l.parcela}</span>}
+      {l.status==="aberta"&&<span className={cn(tag,"bg-gf-amber-50 text-gf-amber-600")}>em aberto</span>}
+      {l.natureza==="ESTORNO"&&<span className={cn(tag,"bg-gf-green-50 text-gf-green-600")}>estorno</span>}
+      {l.natureza==="PAGAMENTO"&&<span className={cn(tag,"bg-gf-blue-50 text-gf-blue-600")}>pagamento</span>}
+      {l.ignorada&&<span className={cn(tag,"bg-gf-surface-alt text-gf-text-muted")}>ignorada</span>}
+    </>
+  );
+}
+
+/**
+ * Lançamentos: "para onde foi o dinheiro?". Uma lista só, filtrável, com a
+ * parte do Caulin ao lado do valor cheio. O que o app não sabe classificar
+ * fica NO TOPO ("Para revisar"), e não em âmbar no meio da fatura.
+ *
+ * Clicar numa linha abre o editor dela; a lista em si é para ler.
+ */
+function TelaLancamentos(pp){
+  const{linhas,filtro:f,setFiltro,sort,toggleSort,definirSort,isMobile,rascunho,setRascunho,
+    pessoas,onAprender,onIgnorar,onAbrir,onLancar,faturas}=pp;
+  const muda=(c,v)=>setFiltro(x=>({...x,[c]:v}));
+  const entradas=f.saida==="entradas";
+  // No celular os filtros ficam atrás de um botão: abertos, empurravam o
+  // primeiro lançamento para baixo da metade da tela.
+  const [verFiltros,setVerFiltros]=useState(false);
+  const ativos=[f.origem!=="todas",f.dono!=="todos",!!f.cat,f.status!=="todos",f.ignoradas,f.pagamentos].filter(Boolean).length;
+  const mostraFiltros=!isMobile||verFiltros;
+  const revisar=entradas?[]:linhas.filter(ehRevisao);
+  const vis=ordenarLinhas(filtrarLancamentos(linhas,f).filter(l=>!ehRevisao(l)),sort,ACESSORES_LANC);
+  const somados=vis.filter(contaNoTotal);
+  const total=somados.reduce((a,l)=>a+l.valor,0);
+  const parte=somados.reduce((a,l)=>a+l.parte,0);
+  const foraDoTotal=vis.length-somados.length;
+  const dono=l=>l.dono?rotuloDono(l.dono):<span className="text-gf-amber-600">sem dono</span>;
+
+  return(
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex gap-1.5">
+          <Chip on={!entradas} onClick={()=>muda("saida","saidas")}>Saídas</Chip>
+          <Chip on={entradas} onClick={()=>muda("saida","entradas")}>Entradas</Chip>
+        </div>
+        <span className="flex-1"/>
+        {/* O total de cada fatura e se ele bate com o banco: o que antes era a
+            barra do Open Finance no topo da Fatura. O diagnóstico completo
+            mora em Cadastros › Conexão. */}
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-small text-gf-text-dim">
+          {faturas.map(ft=>(
+            <span key={ft.nome} className="inline-flex items-center gap-1.5">
+              {ft.nome}: <b className="text-gf-text tabular-nums">{fmtBRL(ft.total)}</b>
+              <span className={cn("inline-flex items-center gap-1",ft.ok?"text-gf-green-600":ft.aviso?"text-gf-amber-600":"text-gf-text-muted")}>
+                {ft.ok?<Check className="size-3.5"/>:ft.aviso?<TriangleAlert className="size-3.5"/>:null}{ft.status}
+              </span>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {revisar.length>0&&(
+        <div className={cn(CARTAO_E2,"mb-3.5 border-gf-amber-100")}>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <TriangleAlert className="size-4 text-gf-amber-600"/>
+            <b className="text-body">Para revisar · {revisar.length}</b>
+            <span className="text-small text-gf-text-dim">Ficam fora da conta até você dizer de quem são</span>
+          </div>
+          {revisar.map(l=>{
+            const r=rascunho[l.k]||{};
+            const set=(c,v)=>setRascunho(x=>({...x,[l.k]:{...(x[l.k]||{}),[c]:v}}));
+            return(
+              <div key={l.k} className="grid grid-cols-1 items-center gap-2 border-t border-gf-border-soft pt-2.5 pb-1 first-of-type:border-t-0 md:grid-cols-[minmax(0,1fr)_150px_170px_96px_auto]">
+                <div className="min-w-0">
+                  <div className="truncate text-body">{l.texto}</div>
+                  <div className="text-meta text-gf-text-dim">
+                    {dataCurta(l.data)||l.data} · {l.cartao} · fatura {l.status==="aberta"?"em aberto":"fechada"}
+                    {l.parcela?" · "+l.parcela:""}
+                  </div>
+                </div>
+                <DonoSelect value={r.dono||""} pessoas={pessoas} width="100%"
+                  onChange={v=>set("dono",v)} style={{minHeight:isMobile?40:undefined,borderColor:C.amber100}}/>
+                <CategoriaSelect value={r.categoria??l.categoria} vazio="Categoria…"
+                  onChange={v=>set("categoria",v)} style={isMobile?selM:sel}/>
+                <b className="text-body tabular-nums md:text-right">{fmtBRL(l.valor)}</b>
+                <div className="flex gap-1.5 md:justify-end">
+                  <button disabled={!r.dono} onClick={()=>onAprender(l,r.dono,r.categoria)}
+                    title={r.dono?"Grava a decisão e ensina o dicionário":"Escolha de quem é primeiro"}
+                    className={cn("gf-btn min-h-9 rounded-lg px-3 text-small font-bold",
+                      r.dono?"bg-gf-teal-600 text-[#06241D]":"cursor-not-allowed bg-gf-surface-alt text-gf-text-muted")}>
+                    Aprender
+                  </button>
+                  <button onClick={()=>onIgnorar(l)} title="Não é gasto: sai da lista e dos totais"
+                    className="gf-btn min-h-9 rounded-lg px-2 text-small text-gf-text-dim">Ignorar</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className={CARTAO_E2}>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          {mostraFiltros&&<>
+          {!entradas&&<>
+            {[["todas","Tudo"],["cartao","Cartão"],["conta","Contas"],["manual","Manual"],["invest","Investimentos"]].map(([v,t])=>(
+              <Chip key={v} on={f.origem===v} onClick={()=>muda("origem",v)}>{t}</Chip>
+            ))}
+            <span className="w-1"/>
+          </>}
+          {[["todos","Todos"],...CASAL.map(n=>[n,n])].map(([v,t])=>(
+            <Chip key={v} on={f.dono===v} onClick={()=>muda("dono",v)}>{t}</Chip>
+          ))}
+          {!entradas&&<>
+            <CategoriaSelect value={f.cat} vazio="Todas as categorias" onChange={v=>muda("cat",v)}
+              style={{...sel,width:"auto",minHeight:32,fontSize:"var(--fs-small)"}}/>
+            <select value={f.status} onChange={e=>muda("status",e.target.value)}
+              style={{...sel,width:"auto",minHeight:32,fontSize:"var(--fs-small)"}}>
+              <option value="todos">Fatura: toda</option>
+              <option value="fechada">Fatura fechada</option>
+              <option value="aberta">Fatura em aberto</option>
+            </select>
+          </>}
+          </>}
+          <span className="inline-flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-gf-border bg-gf-surface-alt px-2 md:flex-none">
+            <Search className="size-3.5 shrink-0 text-gf-text-muted"/>
+            <input value={f.q} onChange={e=>muda("q",e.target.value)} placeholder="Buscar"
+              aria-label="Buscar lançamento"
+              className="w-full min-w-0 border-0 bg-transparent py-1 text-small text-gf-text outline-none md:w-28"/>
+          </span>
+          {isMobile&&(
+            <button onClick={()=>setVerFiltros(v=>!v)} aria-expanded={verFiltros}
+              className={cn("gf-btn inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 text-small",
+                ativos?"border-gf-teal-100 bg-gf-teal-50 text-gf-teal-600":"border-gf-border text-gf-text-dim")}>
+              <SlidersHorizontal className="size-3.5"/>Filtros{ativos?` · ${ativos}`:""}
+            </button>
+          )}
+          {mostraFiltros&&!entradas&&<>
+            <Chip cor="blue" on={f.ignoradas} onClick={()=>muda("ignoradas",!f.ignoradas)}>{f.ignoradas?"✓":"+"} ignoradas</Chip>
+            <Chip cor="blue" on={f.pagamentos} onClick={()=>muda("pagamentos",!f.pagamentos)}>{f.pagamentos?"✓":"+"} pagamentos</Chip>
+          </>}
+          <span className="hidden flex-1 md:block"/>
+          <button onClick={onLancar}
+            className="gf-btn inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-gf-teal-600 px-3.5 text-small font-bold text-[#06241D]">
+            <Plus className="size-4"/>Lançar
+          </button>
+        </div>
+
+        {vis.length===0
+          ?<p className="py-8 text-center text-body text-gf-text-muted">Nenhum lançamento com esses filtros.</p>
+          :isMobile?(
+            <>
+              <BarraOrdenacao cols={COLS_LANC} sort={sort} definir={definirSort}/>
+              {vis.map(l=>(
+                <button key={l.k} onClick={()=>onAbrir(l.k)}
+                  className={cn("gf-btn flex w-full items-center gap-2.5 border-b border-gf-border-soft py-2.5 text-left",
+                    !contaNoTotal(l)&&"opacity-50")}>
+                  <PontoCor cor={COR_GRUPO[l.grupo]||C.textMuted}/>
+                  <span className="min-w-0 flex-1">
+                    <span className={cn("block truncate text-body",l.ignorada&&"line-through")}>{l.texto||"(sem descrição)"}</span>
+                    <span className="block truncate text-meta text-gf-text-dim">
+                      {[dataCurta(l.data)||l.data,l.categoria||"sem categoria",l.dono?rotuloDono(l.dono):"sem dono",
+                        l.status==="aberta"?"em aberto":"",l.parcela].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                  <b className={cn("shrink-0 text-body tabular-nums",l.valor<0&&"text-gf-green-600")}>{fmtBRL(l.parte)}</b>
+                </button>
+              ))}
+              <div className="flex items-center gap-2 pt-2.5 text-small">
+                <span className="flex-1 text-gf-text-dim">{somados.length} lançamentos · sua parte</span>
+                <b className="tabular-nums">{fmtBRL(parte)}</b>
+              </div>
+            </>
+          ):(
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-body">
+                <Thead cols={COLS_LANC} sort={sort} toggle={toggleSort}/>
+                <tbody>
+                  {vis.map(l=>(
+                    <tr key={l.k} onClick={()=>onAbrir(l.k)} tabIndex={0}
+                      onKeyDown={e=>{if(e.key==="Enter")onAbrir(l.k);}}
+                      className={cn("cursor-pointer hover:bg-gf-surface-alt",!contaNoTotal(l)&&"opacity-50")}>
+                      <td style={{...td,color:C.textMuted,whiteSpace:"nowrap"}}>{dataCurta(l.data)||l.data||"—"}</td>
+                      <td style={td}>
+                        <span className={cn("mr-1.5",l.ignorada&&"line-through")}>{l.texto||"(sem descrição)"}</span>
+                        <span className="inline-flex flex-wrap gap-1 align-middle"><MarcasLancamento l={l}/></span>
+                      </td>
+                      <td style={{...td,whiteSpace:"nowrap"}}>
+                        <span className="inline-flex items-center gap-1.5">
+                          <PontoCor cor={COR_GRUPO[l.grupo]||C.textMuted}/>{l.categoria||"—"}
+                        </span>
+                      </td>
+                      <td style={{...td,color:C.textDim,whiteSpace:"nowrap"}}>{dono(l)}</td>
+                      <td style={{...td,maxWidth:180}}><EtiquetaOrigem l={l}/></td>
+                      <td style={{...td,textAlign:"right",color:C.textDim,whiteSpace:"nowrap"}} className="tabular-nums">{fmtBRL(l.valor)}</td>
+                      <td style={{...td,textAlign:"right",fontWeight:700,whiteSpace:"nowrap",color:l.parte<0?C.green600:C.text}}
+                        className="tabular-nums">{fmtBRL(l.parte)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={5} className="pt-2.5 text-small text-gf-text-dim">
+                      {somados.length} lançamentos
+                      {foraDoTotal>0&&<> · {foraDoTotal} fora do total (ignorada ou pagamento)</>}
+                      {!f.pagamentos&&!entradas&&<> · o pagamento da fatura anterior fica fora da conta</>}
+                    </td>
+                    <td className="pt-2.5 pr-2.5 text-right text-body text-gf-text-dim tabular-nums">{fmtBRL(total)}</td>
+                    <td className="pt-2.5 pr-2.5 text-right text-body font-bold tabular-nums">{fmtBRL(parte)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+      </div>
+    </div>
+  );
+}
+
+/** Um campo do editor: rótulo em cima, controle embaixo. */
+function CampoEditor({rot,largo,children}){
+  return(
+    <div className={cn("min-w-0",largo&&"col-span-2")}>
+      <span className="mb-1 block text-micro font-semibold tracking-wide text-gf-text-muted uppercase">{rot}</span>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * O editor de uma linha de Lançamentos, por origem. Os campos são os mesmos de
+ * antes em cada aba: o Pluggy é dono dos fatos (data, descrição, valor), então
+ * transação do cartão só edita as DECISÕES (dono, classificação, obs, ignorar).
+ * Conta, investimento e lançamento manual são do usuário e editam tudo.
+ */
+function EditorLancamento({l,pessoas,dict,a,isMobile}){
+  const of=l.origem==="cartao"&&!l.legado;
+  const pag=l.natureza==="PAGAMENTO";
+  const ref=l.ref;
+  const campoInp={...(isMobile?inpM:inp)}, campoSel={...(isMobile?selM:sel)};
+  // Decisão de uma transação do cartão vai para OF_AJUSTES; a linha antiga do
+  // CSV, para CARTAO_CREDITO. Nomes de campo diferentes nos dois.
+  const setCartao=(campoOF,campoLeg,v)=>of?a.updOF(ref,campoOF,v):a.updF(ref.id,campoLeg,v);
+  const conhecido=of&&!!matchDict(l.texto,dictDeDono(dict));
+  const remover=(titulo,fn)=>a.confirmar({titulo,texto:`“${l.texto||"(sem descrição)"}” será removido deste mês.`,onConfirm:fn});
+
+  const dono=onChange=>(
+    <CampoEditor rot="Dono">
+      <DonoSelect value={l.dono} pessoas={pessoas} width="100%" onChange={onChange}
+        style={{minHeight:isMobile?40:undefined,opacity:pag?0.4:1,borderColor:!l.dono&&!pag?C.amber100:C.border}}/>
+    </CampoEditor>
+  );
+  const categoria=l.origem!=="entrada"&&l.origem!=="invest"&&l.tipo!=="INVESTIMENTO"&&(
+    <CampoEditor rot="Categoria">
+      <CategoriaSelect value={l.categoria} vazio="Sem categoria" style={campoSel}
+        onChange={v=>a.categorizar(l.texto,v)}/>
+    </CampoEditor>
+  );
+
+  return(
+    <div>
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div className={cn("text-title font-bold tabular-nums",l.valor<0&&"text-gf-green-600")}>{fmtBRL(l.valor)}</div>
+        <div className="text-small text-gf-text-dim">
+          {l.dono&&l.parte!==l.valor?<>sua parte {fmtBRL(l.parte)} · </>:null}
+          {[dataCurta(l.data)||l.data,l.origem==="cartao"?l.cartao:l.origemRotulo,l.parcela,
+            l.status==="aberta"?"fatura em aberto":l.status==="fechada"?"fatura fechada":""].filter(Boolean).join(" · ")}
+        </div>
+      </div>
+      <div className="mb-3 flex flex-wrap gap-1"><MarcasLancamento l={l}/></div>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        {l.origem==="cartao"&&<>
+          {dono(v=>setCartao("dono","dono",v))}
+          <CampoEditor rot="Classificação">
+            <select value={l.classificacao} disabled={pag} style={campoSel}
+              onChange={e=>setCartao("classificacao","parcelas",e.target.value)}>
+              {PARC_OPTS.map(d=><option key={d}>{d}</option>)}
+            </select>
+          </CampoEditor>
+          {categoria}
+          <CampoEditor rot="Observação">
+            <input value={l.obs||""} disabled={pag} placeholder="—" style={campoInp}
+              onChange={e=>setCartao("obs","obs",e.target.value)}/>
+          </CampoEditor>
+        </>}
+
+        {l.origem==="manual"&&<>
+          <CampoEditor rot="Descrição" largo>
+            <input value={ref.nome} placeholder="Descrição" style={campoInp} onChange={e=>a.updM(ref.id,"nome",e.target.value)}/>
+          </CampoEditor>
+          <CampoEditor rot="Data">
+            <input value={ref.data} placeholder="dd/mm" inputMode="numeric" style={campoInp} onChange={e=>a.updM(ref.id,"data",e.target.value)}/>
+          </CampoEditor>
+          <CampoEditor rot="Valor">
+            <input value={ref.valor||""} type="number" step="0.01" inputMode="decimal" style={campoInp}
+              onChange={e=>a.updM(ref.id,"valor",parseFloat(e.target.value)||0)}/>
+          </CampoEditor>
+          <CampoEditor rot="Cartão">
+            <input value={ref.cartao} placeholder="Nubank…" style={campoInp} onChange={e=>a.updM(ref.id,"cartao",e.target.value)}/>
+          </CampoEditor>
+          {dono(v=>a.updM(ref.id,"dono",v))}
+          <CampoEditor rot="Classificação">
+            <select value={ref.parcelas} style={campoSel} onChange={e=>a.updM(ref.id,"parcelas",e.target.value)}>
+              {PARC_OPTS.map(d=><option key={d}>{d}</option>)}
+            </select>
+          </CampoEditor>
+          {categoria}
+          <CampoEditor rot="Observação" largo>
+            <input value={ref.obs} style={campoInp} onChange={e=>a.updM(ref.id,"obs",e.target.value)}/>
+          </CampoEditor>
+        </>}
+
+        {(l.origem==="conta"||l.origem==="entrada")&&<>
+          <CampoEditor rot="Descrição" largo>
+            <input value={ref.transacao} style={campoInp} onChange={e=>a.updC(ref.id,"transacao",e.target.value)}/>
+          </CampoEditor>
+          <CampoEditor rot="Valor (R$)">
+            <input value={ref.valor} inputMode="decimal" placeholder="0,00" style={campoInp} onChange={e=>a.updC(ref.id,"valor",e.target.value)}/>
+          </CampoEditor>
+          {dono(v=>a.updC(ref.id,"dono",v))}
+          <CampoEditor rot="Tipo">
+            <select value={ref.tipo} style={campoSel} onChange={e=>a.updC(ref.id,"tipo",e.target.value)}>
+              {TIPOS_CONTA.map(d=><option key={d}>{d}</option>)}
+            </select>
+          </CampoEditor>
+          {categoria}
+          <CampoEditor rot="Observação" largo>
+            <input value={ref.obs} style={campoInp} onChange={e=>a.updC(ref.id,"obs",e.target.value)}/>
+          </CampoEditor>
+        </>}
+
+        {l.origem==="invest"&&<>
+          <CampoEditor rot="Descrição" largo>
+            <input value={ref.descricao} style={campoInp} onChange={e=>a.updI(ref.id,"descricao",e.target.value)}/>
+          </CampoEditor>
+          <CampoEditor rot="Valor (R$)">
+            <input value={ref.valor} inputMode="decimal" placeholder="0,00" style={campoInp} onChange={e=>a.updI(ref.id,"valor",e.target.value)}/>
+          </CampoEditor>
+          {dono(v=>a.updI(ref.id,"dono",v))}
+          <CampoEditor rot="Onde" largo>
+            <input value={ref.obs} placeholder="CDB, Tesouro…" style={campoInp} onChange={e=>a.updI(ref.id,"obs",e.target.value)}/>
+          </CampoEditor>
+        </>}
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {of&&l.dono&&!conhecido&&!pag&&(
+          <button onClick={()=>a.aprender(l,l.dono,"")} title="Da próxima vez, o app já sabe de quem é"
+            className="gf-btn min-h-9 rounded-lg border border-gf-green-100 bg-gf-green-50 px-3 text-small font-semibold text-gf-green-600">
+            Ensinar ao dicionário
+          </button>
+        )}
+        <span className="flex-1"/>
+        {of&&(
+          <button onClick={()=>a.ignorarOF(ref,!l.ignorada)}
+            title={l.ignorada?"Voltar a contar":"Não é gasto: sai dos totais. Não apaga: o sync traria de volta."}
+            className={cn("gf-btn min-h-9 rounded-lg border px-3 text-small",
+              l.ignorada?"border-gf-border text-gf-text-dim":"border-gf-red-100 bg-gf-red-50 text-gf-red-600")}>
+            {l.ignorada?"Voltar a contar":"Ignorar"}
+          </button>
+        )}
+        {l.legado&&<button onClick={()=>remover("Remover lançamento?",()=>a.rmF(ref.id))}
+          className="gf-btn min-h-9 rounded-lg border border-gf-red-100 bg-gf-red-50 px-3 text-small text-gf-red-600">Remover</button>}
+        {l.origem==="manual"&&<button onClick={()=>remover("Remover lançamento?",()=>a.rmM(ref.id))}
+          className="gf-btn min-h-9 rounded-lg border border-gf-red-100 bg-gf-red-50 px-3 text-small text-gf-red-600">Remover</button>}
+        {(l.origem==="conta"||l.origem==="entrada")&&<button onClick={()=>remover("Remover conta?",()=>a.rmC(ref.id))}
+          className="gf-btn min-h-9 rounded-lg border border-gf-red-100 bg-gf-red-50 px-3 text-small text-gf-red-600">Remover</button>}
+        {l.origem==="invest"&&<button onClick={()=>remover("Remover investimento?",()=>a.rmI(ref.id))}
+          className="gf-btn min-h-9 rounded-lg border border-gf-red-100 bg-gf-red-50 px-3 text-small text-gf-red-600">Remover</button>}
+      </div>
+    </div>
+  );
+}
+
 function resumoWhatsApp(pessoa,calc,mesRef,vPessoa){
   const{contasList,invList,totalFaturaCartoes,aReceber}=calc;
   const renda=pessoa==="Caulin"?calc.rendaCaulin:calc.rendaLuanna;
@@ -3081,18 +3245,21 @@ export default function App(){
     const t=parametroLocal("tela");
     return SECOES.some(x=>x.id===t)||t==="cad"?t:"mes";
   });
-  // Lançamentos ainda mostra as três listas de hoje lado a lado; a lista única
-  // do mockup vem na fatia 4 do E2.
-  const [lancVista,setLancVista]=useState("fatura");
+  // Lançamentos: filtros, a linha aberta no editor, o "+ Lançar" e o rascunho
+  // de quem revisa (dono e categoria escolhidos antes do "Aprender").
+  const [lancFiltro,setLancFiltro]=useState({saida:"saidas",origem:"todas",status:"todos",
+    dono:"todos",cat:"",q:"",ignoradas:false,pagamentos:false});
+  const [lancEdit,setLancEdit]=useState(null);
+  const [showLancar,setShowLancar]=useState(false);
+  const [rascunho,setRascunho]=useState({});
+  const [sortLanc,toggleLanc,definirLanc]=useSort();
   // Subseção de Cadastros (plano, categorias, pessoas, cartões, conexão).
   const [cadVista,setCadVista]=useState("plano");
-  const [faturaTab,setFaturaTab]=useState(0);
   // Sem cartão ainda: cai no mês do calendário e loadAllData corrige depois,
   // já com o dia de fechamento em mãos.
   const [mesRef,setMesRef]=useState(()=>mesAtualKey());
   const [dict,setDict]=useState([]);
   const [dadosMes,setDadosMes]=useState({});
-  const [filtro,setFiltro]=useState("TODOS");
   const [copied,setCopied]=useState("");
   const [showCopy,setShowCopy]=useState(false);
   const [showMeses,setShowMeses]=useState(false);
@@ -3103,8 +3270,6 @@ export default function App(){
   const [ofFaturas,setOfFaturas]=useState([]);
   const [ofStatus,setOfStatus]=useState({});
   const [ajustes,setAjustes]=useState({});
-  const [mostrarIgnoradas,setMostrarIgnoradas]=useState(false);
-  const [mostrarPagamentos,setMostrarPagamentos]=useState(false);
   const [pedindoSync,setPedindoSync]=useState(false);
   const [showCartoes,setShowCartoes]=useState(false);
   const [parcelaMes,setParcelaMes]=useState(null);
@@ -3116,11 +3281,7 @@ export default function App(){
   // Grupos do cartão (Fixos/Parcelados/Variáveis) abertos no checklist.
   const [gruposAbertos,setGruposAbertos]=useState({});
   // Ordenação das tabelas que moram direto no App (as demais têm o hook no
-  // próprio componente). Uma por tabela, para ordenar Contas não mexer em
-  // Investimentos.
-  const [sortManual,toggleManual,definirManual]=useSort();
-  const [sortContas,toggleContas,definirContas]=useSort();
-  const [sortInvest,toggleInvest,definirInvest]=useSort();
+  // próprio componente).
   const [sortParcMes,toggleParcMes,definirParcMes]=useSort();
   // Terceiros que usam o cartão. Cadastro reutilizável, para o mesmo nome
   // escrito de duas formas não virar duas pessoas nos totais.
@@ -3441,9 +3602,11 @@ export default function App(){
   const fatura=cur.fatura,manual=cur.manual,contas=cur.contas,invest=cur.investimentos;
 
   // ── Open Finance do mês selecionado ───────────────────────────────────────
-  const optsMerge={mesRef,mostrarIgnoradas,mostrarPagamentos};
-  const ofFechada=mergeFatura(ofTransacoes,ajustes,dict,ofCartoes,{...optsMerge,status:"POSTED"});
-  const ofAberta =mergeFatura(ofTransacoes,ajustes,dict,ofCartoes,{...optsMerge,status:"PENDING"});
+  // Tudo do mês, inclusive ignorada e pagamento: a lista de Lançamentos filtra
+  // na tela, e o checklist usa os merges limpos mais abaixo.
+  const optsTudo={mesRef,mostrarIgnoradas:true,mostrarPagamentos:true};
+  const ofFechadaTudo=mergeFatura(ofTransacoes,ajustes,dict,ofCartoes,{...optsTudo,status:"POSTED"});
+  const ofAbertaTudo =mergeFatura(ofTransacoes,ajustes,dict,ofCartoes,{...optsTudo,status:"PENDING"});
   const temOF=ofTransacoes.length>0;
 
   // Cartões que aparecem no mês, para o cadastro e o cabeçalho.
@@ -3511,37 +3674,57 @@ export default function App(){
   // ── Open Finance: as decisões do usuário vão para OF_AJUSTES ──────────────
   const updOF=(tx,campo,valor)=>setAjuste("TX",tx.id,{[campo]:valor},tx.fingerprint);
   const ignorarOF=(tx,val)=>setAjuste("TX",tx.id,{ignorada:val},tx.fingerprint);
-  const learnOF=tx=>{
+  /**
+   * "Aprender": grava a decisão desta transação E ensina o dicionário, num
+   * passo só. Antes eram dois setDict seguidos (dono, depois categoria), e o
+   * segundo partia do dicionário velho e apagava o primeiro.
+   *
+   * O dono escolhido chega como RASCUNHO: escolher no select não grava nada.
+   * Gravar o dono tira a transação de "nova" na hora, e era por isso que o
+   * botão Aprender da Fatura antiga nunca aparecia — ele exigia uma transação
+   * nova que já tivesse dono.
+   */
+  const aprender=(l,dono,categoria)=>{
+    const tx=l.ref;
     const key=normalize(tx.nome).substring(0,25);
-    const existente=key?dict.find(d=>d.key===key):null;
-    if(key&&!existente){
-      const nd=[...dict,{key,dono:tx.dono,parcelas:tx.parcelas,obs:tx.obs,categoria:""}];
-      setDict(nd);
-      syncAll(dadosMes,nd,"dict");
-    }else if(existente&&!existente.dono){
-      // A entrada existia só para a categoria: completa com o dono, sem perdê-la.
-      const nd=dict.map(d=>d===existente?{...d,dono:tx.dono,parcelas:tx.parcelas,obs:tx.obs}:d);
-      setDict(nd);
-      syncAll(dadosMes,nd,"dict");
+    if(key){
+      const existente=dict.find(d=>d.key===key);
+      const nd=existente
+        ?dict.map(d=>d===existente?{...d,
+            dono:d.dono||dono,parcelas:d.dono?d.parcelas:tx.parcelas,obs:d.dono?d.obs:tx.obs,
+            categoria:categoria||d.categoria}:d)
+        :[...dict,{key,dono,parcelas:tx.parcelas,obs:tx.obs,categoria:categoria||""}];
+      salvarDict(nd);
     }
-    // Grava também como ajuste: a decisão desta transação não deve depender
-    // de o dicionário continuar existindo.
-    setAjuste("TX",tx.id,{dono:tx.dono,classificacao:tx.parcelas,obs:tx.obs},tx.fingerprint);
+    // A decisão desta transação não deve depender de o dicionário continuar existindo.
+    setAjuste("TX",tx.id,{dono,classificacao:tx.parcelas,obs:tx.obs},tx.fingerprint);
+    setRascunho(x=>{const n={...x};delete n[l.k];return n;});
   };
   const renomearCartao=(accountId,apelido)=>setAjuste("CARTAO",accountId,{apelido});
 
   const updM=(id,f,v)=>withSync(mesRef,"manual",c=>({manual:c.manual.map(r=>r.id===id?{...r,[f]:v}:r)}));
   const rmM=id=>withSync(mesRef,"manual",c=>({manual:c.manual.filter(r=>r.id!==id)}));
-  const addM=()=>withSync(mesRef,"manual",c=>({manual:[...c.manual,{id:uid(),data:"",nome:"",parcela:"",valor:0,dono:"Caulin",parcelas:"VARIÁVEL",obs:"",cartao:""}]}));
-
   const updC=(id,f,v)=>withSync(mesRef,"contas",c=>({contas:c.contas.map(r=>r.id===id?{...r,[f]:v}:r)}));
   const rmC=id=>withSync(mesRef,"contas",c=>({contas:c.contas.filter(r=>r.id!==id)}));
-  const addC=()=>withSync(mesRef,"contas",c=>({contas:[...c.contas,{id:uid(),transacao:"",valor:"",dono:"Dividido",tipo:"DESPESA FIXA",obs:""}]}));
 
   const updI=(id,f,v)=>withSync(mesRef,"investimentos",c=>({investimentos:c.investimentos.map(r=>r.id===id?{...r,[f]:v}:r)}));
   const rmI=id=>withSync(mesRef,"investimentos",c=>({investimentos:c.investimentos.filter(r=>r.id!==id)}));
-  const addI=()=>withSync(mesRef,"investimentos",c=>({investimentos:[...c.investimentos,{id:uid(),descricao:"",valor:"",dono:"Caulin",obs:""}]}));
 
+  /** Cria um lançamento em branco e já abre o editor nele. */
+  const novoLancamento=tipo=>{
+    const id=uid();
+    const NOVO={
+      conta:  ["contas","CONTA",{transacao:"",valor:"",dono:"Dividido",tipo:"DESPESA FIXA",obs:""}],
+      entrada:["contas","CONTA",{transacao:"",valor:"",dono:"Caulin",tipo:"RENDA",obs:""}],
+      invest: ["investimentos","INV",{descricao:"",valor:"",dono:"Caulin",obs:""}],
+      manual: ["manual","MAN",{data:"",nome:"",parcela:"",valor:0,dono:"Caulin",parcelas:"VARIÁVEL",obs:"",cartao:""}],
+    }[tipo];
+    const[campo,prefixo,item]=NOVO;
+    withSync(mesRef,campo,c=>({[campo]:[...c[campo],{...item,id}]}));
+    setShowLancar(false);
+    if(tipo==="entrada") setLancFiltro(x=>({...x,saida:"entradas"}));
+    setLancEdit(prefixo+"|"+id);
+  };
   const handleCopyImport=data=>{
     setDadosMes(prev=>{
       const cur=prev[mesRef]||{fatura:[],manual:[],contas:[],investimentos:[]};
@@ -3732,9 +3915,28 @@ export default function App(){
     if(ir==="conexao"||ir==="categorias"||ir==="planoCad"){
       setCadVista(ir==="planoCad"?"plano":ir); irPara("cad"); return;
     }
-    if(ir==="lanc") setLancVista("fatura");
     irPara(ir);
   };
+
+  // ── Lançamentos: uma lista só do mês ─────────────────────────────────────
+  const lancamentos=unirLancamentos({fechada:ofFechadaTudo,aberta:ofAbertaTudo,
+    legado:faturaLegado,manual,contas,invest,dict,pessoa:EU});
+  const lancAberto=lancEdit?lancamentos.find(l=>l.k===lancEdit)||null:null;
+  // Total de cada fatura no topo da lista e se ele bate com o banco: o que antes
+  // era a barra do Open Finance em cima da Fatura.
+  const faturasResumo=cartoesDoMes.map(c=>{
+    const fech=ofFechadaTudo.filter(t=>t.accountId===c.accountId);
+    const nome=nomeCartao(c.accountId,ofCartoes,ajustes);
+    if(fech.length===0)
+      return{nome,total:totalFatura(ofAbertaTudo.filter(t=>t.accountId===c.accountId)),ok:false,aviso:false,status:"em aberto"};
+    const conc=conciliacao.find(x=>x.accountId===c.accountId);
+    const pend=faturasPendentes.some(x=>x.accountId===c.accountId);
+    const ok=!!conc&&Math.abs(conc.dif)<0.01;
+    const status=ok?"confere com o banco"
+      :conc?`difere ${fmtBRL(Math.abs(conc.dif))} do banco`
+      :pend?"incompleta":"fechada";
+    return{nome,total:totalFatura(fech),ok,aviso:!ok&&(!!conc||pend),status};
+  });
 
   // ── Tela de login ─────────────────────────────────────────────────────────
   if(authStatus!=="ok"){
@@ -3954,150 +4156,46 @@ export default function App(){
           <div style={card}><EmptyState icon="🚧">Em construção.</EmptyState></div>
         )}
 
-        {/* LANÇAMENTOS — por enquanto, as três listas de hoje lado a lado. */}
+        {/* LANÇAMENTOS — fatura, contas, entradas, investimentos e manuais numa lista só. */}
         {tela==="lanc"&&(
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            {[["fatura","Fatura do cartão"],["contas","Contas e renda"],["invest","Investimentos"]].map(([k,l])=>(
-              <button key={k} onClick={()=>setLancVista(k)} aria-pressed={lancVista===k}
-                className={cn("gf-btn min-h-9 rounded-full border px-3.5 text-small",
-                  lancVista===k
-                    ?"border-gf-teal-100 bg-gf-teal-50 font-semibold text-gf-teal-600"
-                    :"border-gf-border text-gf-text-dim")}>{l}</button>
-            ))}
-          </div>
+          <TelaLancamentos linhas={lancamentos} filtro={lancFiltro} setFiltro={setLancFiltro}
+            sort={sortLanc} toggleSort={toggleLanc} definirSort={definirLanc} isMobile={isMobile}
+            rascunho={rascunho} setRascunho={setRascunho} pessoas={pessoas}
+            onAprender={aprender} onIgnorar={l=>ignorarOF(l.ref,true)}
+            onAbrir={setLancEdit} onLancar={()=>setShowLancar(true)} faturas={faturasResumo}/>
         )}
-
-        {/* FATURA */}
-        {tela==="lanc"&&lancVista==="fatura"&&(
-          <div>
-            <BarraOpenFinance
-              temOF={temOF} ultimoSync={ultimoSync} pluggyEm={pluggyEm} erroSync={erroSync}
-              conexoes={conexoes}
-              conciliacao={conciliacao} faturasPendentes={faturasPendentes} pedindoSync={pedindoSync}
-              onAtualizar={pedirSync} onCartoes={()=>setShowCartoes(true)}
-              isMobile={isMobile}/>
-
-            {/* Três colunas iguais em vez do segmentado de larguras naturais: com
-                emoji e contador, "🔴 Em aberto 36" era quase o dobro de "Fechada" e
-                a fileira encostava na borda da tela. O contador desceu para uma
-                segunda linha, onde não disputa largura com o rótulo. */}
-            <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-gf-border-soft bg-gf-surface p-1">
+        {showLancar&&(
+          <PainelResponsivo isMobile={isMobile} onClose={()=>setShowLancar(false)}
+            titulo="Lançar" descricao={`O que entra em ${mesLabel(mesRef)}`}>
+            <div className="grid grid-cols-1 gap-2">
               {[
-                {l:"Em aberto",n:ofAberta.length},
-                {l:"Fechada",n:ofFechada.length+faturaLegado.length},
-                {l:"Manual",n:manual.length},
-              ].map((t,i)=>(
-                <button key={t.l} onClick={()=>setFaturaTab(i)}
-                  className={cn("gf-btn flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-lg px-1 leading-none transition-colors",
-                    faturaTab===i?"bg-gf-teal-50 text-gf-teal-600":"text-gf-text-dim")}>
-                  <span className={cn("text-small",faturaTab===i?"font-bold":"font-medium")}>{t.l}</span>
-                  <span className="text-micro tabular-nums opacity-60">{t.n}</span>
+                ["conta","Conta do mês","Aluguel, luz, internet, mercado… o que não passa no cartão"],
+                ["entrada","Entrada","Salário, devolução, qualquer dinheiro que chega"],
+                ["invest","Investimento","Aporte do mês"],
+                ["manual","Compra em cartão sem conexão","Cartão que não está no Open Finance"],
+              ].map(([k,t,d])=>(
+                <button key={k} onClick={()=>novoLancamento(k)}
+                  className="gf-btn flex min-h-12 flex-col items-start gap-0.5 rounded-xl border border-gf-border bg-gf-surface-alt px-3.5 py-2.5 text-left hover:border-gf-teal-100">
+                  <b className="text-body text-gf-text">{t}</b>
+                  <span className="text-small text-gf-text-dim">{d}</span>
                 </button>
               ))}
+              <button onClick={()=>{setShowLancar(false);setShowCopy(true);}}
+                className="gf-btn flex min-h-12 flex-col items-start gap-0.5 rounded-xl border border-dashed border-gf-border px-3.5 py-2.5 text-left hover:border-gf-teal-100">
+                <b className="text-body text-gf-text">Copiar do mês anterior</b>
+                <span className="text-small text-gf-text-dim">Escolhe item a item o que repetir</span>
+              </button>
             </div>
-
-            {/* Em aberto — compras que ainda vão entrar na próxima fatura */}
-            {faturaTab===0&&(
-              ofAberta.length===0
-                ?<div style={card}><EmptyState icon="🔴">
-                    {temOF?`Nenhuma compra em aberto para ${mesLabel(mesRef)}.`
-                          :"Open Finance ainda não configurado. Veja docs/SETUP-PLUGGY.md."}
-                  </EmptyState></div>
-                :<TabelaFatura
-                    titulo="Fatura em aberto" subtitulo="ainda não fechou — pode mudar"
-                    linhas={ofAberta} cartoes={cartoesDoMes} isMobile={isMobile} pessoas={pessoas}
-                    filtro={filtro} setFiltro={setFiltro}
-                    mostrarIgnoradas={mostrarIgnoradas} setMostrarIgnoradas={setMostrarIgnoradas}
-                    mostrarPagamentos={mostrarPagamentos} setMostrarPagamentos={setMostrarPagamentos}
-                    onCampo={updOF} onIgnorar={ignorarOF} onAprender={learnOF}
-                    onLegado={updF} onRemoverLegado={rmF}/>
-            )}
-
-            {/* Fechada — o que efetivamente vai ser pago */}
-            {faturaTab===1&&(
-              (ofFechada.length+faturaLegado.length)===0
-                ?<div style={card}><EmptyState icon="✅">
-                    Nenhuma fatura fechada em {mesLabel(mesRef)}.
-                  </EmptyState></div>
-                :<TabelaFatura
-                    titulo="Fatura fechada" subtitulo="é o que entra no checklist"
-                    linhas={[...ofFechada,...faturaLegado]} cartoes={cartoesDoMes} isMobile={isMobile} pessoas={pessoas}
-                    filtro={filtro} setFiltro={setFiltro}
-                    mostrarIgnoradas={mostrarIgnoradas} setMostrarIgnoradas={setMostrarIgnoradas}
-                    mostrarPagamentos={mostrarPagamentos} setMostrarPagamentos={setMostrarPagamentos}
-                    onCampo={updOF} onIgnorar={ignorarOF} onAprender={learnOF}
-                    onLegado={updF} onRemoverLegado={rmF}/>
-            )}
-
-            {/* Manual — cartões sem conector, ou lançamento avulso */}
-            {faturaTab===2&&(
-              <div style={card}>
-                <CabecalhoTela titulo="Lançamento manual" sub={mesLabel(mesRef)}>
-                  <Btn small onClick={()=>setShowCopy(true)}>📋 Copiar mês anterior</Btn>
-                  <Btn active small onClick={addM}>+ Adicionar</Btn>
-                </CabecalhoTela>
-                <p style={{fontSize:"var(--fs-small)",color:C.textMuted,margin:"0 0 12px",lineHeight:1.6}}>
-                  Para cartões sem conector no Open Finance, ou lançamentos que você queira somar à mão.
-                </p>
-                {showCopy&&<Modal onClose={()=>setShowCopy(false)}><CopyMesModal dadosMes={dadosMes} mesRef={mesRef} onClose={()=>setShowCopy(false)} onImport={handleCopyImport}/></Modal>}
-                {manual.length===0
-                  ?<EmptyState icon="💳">Nenhum lançamento manual. Clique em “+ Adicionar”.</EmptyState>
-                  :isMobile?(
-                    <>
-                      <BarraOrdenacao cols={COLS_MANUAL} sort={sortManual} definir={definirManual}/>
-                      <div className="grid grid-cols-1 gap-2">
-                        {ordenarLinhas(manual,sortManual,ACESSORES_MANUAL).map(r=>(
-                          <CardForm key={r.id} onRemover={()=>setConfirmar({titulo:"Remover lançamento?",texto:`“${r.nome||"(sem descrição)"}” será removido de ${mesLabel(mesRef)}.`,onConfirm:()=>rmM(r.id)})}>
-                            <CampoCard label="Descrição" largo>
-                              <input value={r.nome} placeholder="Descrição"
-                                onChange={e=>updM(r.id,"nome",e.target.value)} style={inpM}/>
-                            </CampoCard>
-                            <CampoCard label="Data">
-                              <input value={r.data} placeholder="dd/mm" inputMode="numeric"
-                                onChange={e=>updM(r.id,"data",e.target.value)} style={inpM}/>
-                            </CampoCard>
-                            <CampoCard label="Valor">
-                              <input value={r.valor||""} type="number" step="0.01" inputMode="decimal"
-                                onChange={e=>updM(r.id,"valor",parseFloat(e.target.value)||0)} style={inpM}/>
-                            </CampoCard>
-                            <CampoCard label="Cartão">
-                              <input value={r.cartao} placeholder="Nubank…"
-                                onChange={e=>updM(r.id,"cartao",e.target.value)} style={inpM}/>
-                            </CampoCard>
-                            <CampoCard label="Dono">
-                              <DonoSelect value={r.dono} pessoas={pessoas} width="100%"
-                                onChange={v=>updM(r.id,"dono",v)} style={{minHeight:40}}/>
-                            </CampoCard>
-                            <CampoCard label="Classificação" largo>
-                              <select value={r.parcelas} onChange={e=>updM(r.id,"parcelas",e.target.value)}
-                                style={selM}>{PARC_OPTS.map(d=><option key={d}>{d}</option>)}</select>
-                            </CampoCard>
-                            <CampoCard label="Obs" largo>
-                              <input value={r.obs} onChange={e=>updM(r.id,"obs",e.target.value)} style={inpM}/>
-                            </CampoCard>
-                          </CardForm>
-                        ))}
-                      </div>
-                    </>
-                  ):<div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:540}}>
-                    <Thead cols={COLS_MANUAL} sort={sortManual} toggle={toggleManual}/>
-                    <tbody>{ordenarLinhas(manual,sortManual,ACESSORES_MANUAL).map(r=>(
-                      <tr key={r.id}>
-                        <td style={td}><input value={r.data} onChange={e=>updM(r.id,"data",e.target.value)} placeholder="dd/mm" style={{...inp,width:"100%",minWidth:58}}/></td>
-                        <td style={td}><input value={r.nome} onChange={e=>updM(r.id,"nome",e.target.value)} placeholder="Descrição" style={{...inp,width:"100%",minWidth:96}}/></td>
-                        <td style={td}><input value={r.valor||""} onChange={e=>updM(r.id,"valor",parseFloat(e.target.value)||0)} type="number" step="0.01" style={{...inp,width:"100%",minWidth:66}}/></td>
-                        <td style={td}><input value={r.cartao} onChange={e=>updM(r.id,"cartao",e.target.value)} placeholder="Nubank…" style={{...inp,width:"100%",minWidth:72}}/></td>
-                        <td style={td}><DonoSelect value={r.dono} pessoas={pessoas} width="100%" onChange={v=>updM(r.id,"dono",v)}/></td>
-                        <td style={td}><select value={r.parcelas} onChange={e=>updM(r.id,"parcelas",e.target.value)} style={{...sel,width:"100%",minWidth:96}}>{PARC_OPTS.map(d=><option key={d}>{d}</option>)}</select></td>
-                        <td style={td}><input value={r.obs} onChange={e=>updM(r.id,"obs",e.target.value)} style={{...inp,width:"100%",minWidth:72}}/></td>
-                        <td style={td}><Btn danger small title="Remover" onClick={()=>setConfirmar({titulo:"Remover lançamento?",texto:`“${r.nome||"(sem descrição)"}” será removido de ${mesLabel(mesRef)}.`,onConfirm:()=>rmM(r.id)})}>✕</Btn></td>
-                      </tr>
-                    ))}</tbody>
-                  </table></div>
-                }
-              </div>
-            )}
-          </div>
+          </PainelResponsivo>
+        )}
+        {showCopy&&<Modal onClose={()=>setShowCopy(false)}><CopyMesModal dadosMes={dadosMes} mesRef={mesRef} onClose={()=>setShowCopy(false)} onImport={handleCopyImport}/></Modal>}
+        {lancAberto&&(
+          <PainelResponsivo isMobile={isMobile} onClose={()=>setLancEdit(null)}
+            titulo={lancAberto.texto||"(sem descrição)"} descricao={lancAberto.origemRotulo}>
+            <EditorLancamento l={lancAberto} pessoas={pessoas} dict={dict} isMobile={isMobile}
+              a={{updOF,updF,updM,updC,updI,rmF,rmM,rmC,rmI,ignorarOF,aprender,categorizar,
+                  confirmar:o=>setConfirmar({...o,onConfirm:()=>{o.onConfirm();setLancEdit(null);}})}}/>
+          </PainelResponsivo>
         )}
 
         {/* PARCELAS */}
@@ -4109,113 +4207,6 @@ export default function App(){
                 As parcelas vêm do Open Finance, que ainda não foi configurado.
                 Veja docs/SETUP-PLUGGY.md.
               </EmptyState></div>
-        )}
-
-        {/* CONTAS */}
-        {tela==="lanc"&&lancVista==="contas"&&(
-          <div style={card}>
-            <CabecalhoTela titulo="Contas e renda" sub={mesLabel(mesRef)}>
-              <Btn small onClick={()=>setShowCopy(true)}>📋 Copiar mês anterior</Btn>
-              <Btn active small onClick={addC}>+ Adicionar</Btn>
-            </CabecalhoTela>
-            {showCopy&&<Modal onClose={()=>setShowCopy(false)}><CopyMesModal dadosMes={dadosMes} mesRef={mesRef} onClose={()=>setShowCopy(false)} onImport={handleCopyImport}/></Modal>}
-            {contas.length===0
-              ?<EmptyState icon="🏠">Nenhuma conta lançada em {mesLabel(mesRef)}.</EmptyState>
-              :isMobile?(
-                <>
-                  <BarraOrdenacao cols={COLS_CONTAS} sort={sortContas} definir={definirContas}/>
-                  <div className="grid grid-cols-1 gap-2">
-                    {ordenarLinhas(contas,sortContas,ACESSORES_CONTAS).map(r=>(
-                      <CardForm key={r.id} onRemover={()=>setConfirmar({titulo:"Remover conta?",texto:`“${r.transacao||"(sem descrição)"}” será removida de ${mesLabel(mesRef)}.`,onConfirm:()=>rmC(r.id)})}>
-                        <CampoCard label="Transação" largo>
-                          <input value={r.transacao} onChange={e=>updC(r.id,"transacao",e.target.value)} style={inpM}/>
-                        </CampoCard>
-                        <CampoCard label="Valor (R$)">
-                          {/* inputMode decimal: abre o teclado numérico do celular. */}
-                          <input value={r.valor} inputMode="decimal" placeholder="0,00"
-                            onChange={e=>updC(r.id,"valor",e.target.value)} style={inpM}/>
-                        </CampoCard>
-                        <CampoCard label="Dono">
-                          <DonoSelect value={r.dono} pessoas={pessoas} width="100%"
-                            onChange={v=>updC(r.id,"dono",v)} style={{minHeight:40}}/>
-                        </CampoCard>
-                        <CampoCard label="Tipo" largo>
-                          <select value={r.tipo} onChange={e=>updC(r.id,"tipo",e.target.value)}
-                            style={selM}>{TIPOS_CONTA.map(d=><option key={d}>{d}</option>)}</select>
-                        </CampoCard>
-                        <CampoCard label="Obs" largo>
-                          <input value={r.obs} onChange={e=>updC(r.id,"obs",e.target.value)} style={inpM}/>
-                        </CampoCard>
-                      </CardForm>
-                    ))}
-                  </div>
-                </>
-              ):<div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:440}}>
-                <Thead cols={COLS_CONTAS} sort={sortContas} toggle={toggleContas}/>
-                <tbody>{ordenarLinhas(contas,sortContas,ACESSORES_CONTAS).map(r=>(
-                  <tr key={r.id}>
-                    <td style={td}><input value={r.transacao} onChange={e=>updC(r.id,"transacao",e.target.value)} style={{...inp,width:"100%",minWidth:120}}/></td>
-                    <td style={td}><input value={r.valor} onChange={e=>updC(r.id,"valor",e.target.value)} inputMode="decimal" placeholder="0,00" style={{...inp,width:"100%",minWidth:78}}/></td>
-                    <td style={td}><DonoSelect value={r.dono} pessoas={pessoas} width="100%" onChange={v=>updC(r.id,"dono",v)}/></td>
-                    <td style={td}><select value={r.tipo} onChange={e=>updC(r.id,"tipo",e.target.value)} style={{...sel,width:"100%",minWidth:110}}>{TIPOS_CONTA.map(d=><option key={d}>{d}</option>)}</select></td>
-                    <td style={td}><input value={r.obs} onChange={e=>updC(r.id,"obs",e.target.value)} style={{...inp,width:"100%",minWidth:84}}/></td>
-                    <td style={td}><Btn danger small title="Remover" onClick={()=>setConfirmar({titulo:"Remover conta?",texto:`“${r.transacao||"(sem descrição)"}” será removida de ${mesLabel(mesRef)}.`,onConfirm:()=>rmC(r.id)})}>✕</Btn></td>
-                  </tr>
-                ))}</tbody>
-              </table></div>
-            }
-          </div>
-        )}
-
-        {/* INVESTIMENTOS */}
-        {tela==="lanc"&&lancVista==="invest"&&(
-          <div style={card}>
-            <CabecalhoTela titulo="Investimentos" sub={mesLabel(mesRef)}>
-              <Btn small onClick={()=>setShowCopy(true)}>📋 Copiar mês anterior</Btn>
-              <Btn active small onClick={addI}>+ Adicionar</Btn>
-            </CabecalhoTela>
-            {showCopy&&<Modal onClose={()=>setShowCopy(false)}><CopyMesModal dadosMes={dadosMes} mesRef={mesRef} onClose={()=>setShowCopy(false)} onImport={handleCopyImport}/></Modal>}
-            {invest.length===0
-              ?<EmptyState icon="📈">Nenhum aporte em {mesLabel(mesRef)}.</EmptyState>
-              :isMobile?(
-                <>
-                  <BarraOrdenacao cols={COLS_INVEST} sort={sortInvest} definir={definirInvest}/>
-                  <div className="grid grid-cols-1 gap-2">
-                    {ordenarLinhas(invest,sortInvest,ACESSORES_INVEST).map(r=>(
-                      <CardForm key={r.id} onRemover={()=>setConfirmar({titulo:"Remover investimento?",texto:`“${r.descricao||"(sem descrição)"}” será removido de ${mesLabel(mesRef)}.`,onConfirm:()=>rmI(r.id)})}>
-                        <CampoCard label="Descrição" largo>
-                          <input value={r.descricao} onChange={e=>updI(r.id,"descricao",e.target.value)} style={inpM}/>
-                        </CampoCard>
-                        <CampoCard label="Valor (R$)">
-                          <input value={r.valor} inputMode="decimal" placeholder="0,00"
-                            onChange={e=>updI(r.id,"valor",e.target.value)} style={inpM}/>
-                        </CampoCard>
-                        <CampoCard label="Dono">
-                          <DonoSelect value={r.dono} pessoas={pessoas} width="100%"
-                            onChange={v=>updI(r.id,"dono",v)} style={{minHeight:40}}/>
-                        </CampoCard>
-                        <CampoCard label="Onde" largo>
-                          <input value={r.obs} placeholder="CDB, Tesouro…"
-                            onChange={e=>updI(r.id,"obs",e.target.value)} style={inpM}/>
-                        </CampoCard>
-                      </CardForm>
-                    ))}
-                  </div>
-                </>
-              ):<div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:440}}>
-                <Thead cols={COLS_INVEST} sort={sortInvest} toggle={toggleInvest}/>
-                <tbody>{ordenarLinhas(invest,sortInvest,ACESSORES_INVEST).map(r=>(
-                  <tr key={r.id}>
-                    <td style={td}><input value={r.descricao} onChange={e=>updI(r.id,"descricao",e.target.value)} style={{...inp,width:"100%",minWidth:120}}/></td>
-                    <td style={td}><input value={r.valor} onChange={e=>updI(r.id,"valor",e.target.value)} inputMode="decimal" placeholder="0,00" style={{...inp,width:"100%",minWidth:78}}/></td>
-                    <td style={td}><DonoSelect value={r.dono} pessoas={pessoas} width="100%" onChange={v=>updI(r.id,"dono",v)}/></td>
-                    <td style={td}><input value={r.obs} onChange={e=>updI(r.id,"obs",e.target.value)} placeholder="CDB, Tesouro…" style={{...inp,width:"100%",minWidth:110}}/></td>
-                    <td style={td}><Btn danger small title="Remover" onClick={()=>setConfirmar({titulo:"Remover investimento?",texto:`“${r.descricao||"(sem descrição)"}” será removido de ${mesLabel(mesRef)}.`,onConfirm:()=>rmI(r.id)})}>✕</Btn></td>
-                  </tr>
-                ))}</tbody>
-              </table></div>
-            }
-          </div>
         )}
 
         {/* CONFIGURAÇÕES */}

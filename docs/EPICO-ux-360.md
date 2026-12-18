@@ -24,7 +24,7 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | F1 | Navegação por pergunta: barra lateral (desktop) e barra de baixo (celular) | ✅ 18/12 |
 | F2 | Mês: a tela inicial que conta a história do mês | ✅ 18/12 |
 | F3 | Pagar: o checklist reorganizado | ✅ 18/12 |
-| F4 | Lançamentos: uma lista só, com "Para revisar" no topo | ⬜ |
+| F4 | Lançamentos: uma lista só, com "Para revisar" no topo | ✅ 18/12 |
 | F5 | Plano: o mês contra a regra, os tetos e a evolução (é a H4 do E1) | ⬜ |
 | F6 | Futuro: recorrentes, parcelas e reserva | ⬜ |
 | F7 | Cadastros: o plano com vigências, categorias, pessoas, cartões e conexão | ⬜ |
@@ -59,6 +59,29 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 - A seção 23 do `qa-app.cjs` lê essas travas no fonte e conta as chamadas à API (só as quatro portas).
 - `npm run telas -- <rodada> <mes>` grava 24 prints (6 telas × desktop, desktop inteira, celular,
   celular inteira) em `docs/privado/telas/<rodada>/`. A rodada `antes-e2` é a linha de base do épico.
+
+### F4: Lançamentos
+- **Uma lista só.** Fatura fechada e em aberto, linhas antigas do CSV, compras manuais, contas, entradas
+  e investimentos, por `unirLancamentos()`. Cada linha tem a chave da origem (`TX|`, `LEG|`, `MAN|`,
+  `CONTA|`, `INV|`), o que o editor usa para saber onde gravar.
+- **Saídas e entradas separadas.** A renda não vira saída nem ganha categoria de gasto.
+- **O total confere com as outras telas.** No dezembro real, a soma de "sua parte" na lista (R$ 5.175)
+  é o "Saem" do Mês e o "falta pagar" de Pagar. Pagamento de fatura e ignorada aparecem só quando
+  pedidos, e mesmo assim ficam fora da soma, como o banco faz.
+- **Editar é clicar na linha.** Abre um painel com os campos daquela origem. Decisão do cartão vai para
+  `OF_AJUSTES`, linha manual para a aba dela, nada muda de escritor.
+- **"Para revisar" no topo, e o botão Aprender que nunca aparecia.** A Fatura antiga só mostrava
+  "Aprender" numa transação nova *com* dono, mas escolher o dono gravava o ajuste e a tirava de nova
+  na mesma hora. Agora o dono e a categoria escolhidos ficam em rascunho, e "Aprender" grava a
+  decisão e ensina o dicionário num passo só (um `setDict`, não dois, que se atropelavam).
+- **"+ Lançar"** cria conta, entrada, investimento ou compra manual e já abre o editor nela. "Copiar do
+  mês anterior" mora ali também.
+- **No celular,** os filtros ficam atrás de um botão "Filtros · n", e a ordenação continua pela
+  `BarraOrdenacao`.
+- Seção 25 do `qa-app.cjs`: origens, rateio, revisão, o que conta no total e cada filtro.
+- Teste de interação no modo local: editar a obs de uma transação tentou regravar `OF_AJUSTES`, criar
+  um lançamento tentou regravar as abas do mês. A trava barrou tudo, sem nenhuma requisição ao Google e
+  sem exceção.
 
 ## Registro de decisões
 
