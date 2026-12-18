@@ -40,7 +40,7 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | H2.1 | Editor de metas por fase (lado a lado) | ❌ descartada, vai para o E2 |
 | H3 | Cálculo do mês contra o plano | ✅ 18/12 |
 | H4 | Tela Metas | ✅ 18/12, construída como a tela Plano do E2 (fatia F5); falta o teste do Caulin |
-| H5 | Cofrinhos entrando pelo sync | 🔨 construída 18/12; falta o `clasp push` e a conferência com o app do banco |
+| H5 | Cofrinhos entrando pelo sync | 🔨 no Apps Script desde 18/12; falta conferir com o app do banco |
 | H6 | Caixas e progresso da reserva | 🔨 construída 18/12; falta o teste do Caulin |
 | — | Encerramento: `CLAUDE.md`, backlog, memória | ✅ 18/12 (o épico fecha com a validação do Caulin) |
 
@@ -112,8 +112,10 @@ o editor da H2 (linhas com tipo, chave, valor e vigência) continua valendo.
 - O QA do Apps Script (seção 12) cobre o mapeamento, a regra de reler os movimentos, a fusão por
   `mov_id`, o histórico (a última foto vence, o resgate no meio do mês sai, o piso) e o número lido de
   volta em pt-BR.
-- **Falta:** `clasp push` e `sincronizarInvestimentosAgora()`. O push foi barrado no modo autônomo e
-  fica para quando o Caulin voltar. Depois é conferir os ativos com o app do banco.
+- **No ar desde 18/12 (`clasp push` com o OK do Caulin):** o primeiro `sincronizarInvestimentosAgora()`
+  gravou 21 CDBs (4 ativos), a foto de dezembro e 21 movimentos, com os formatos que o app lê (data
+  ISO, valor pt-BR, mês `ANO-MÊS`). Falta o Caulin conferir os ativos com o app do banco.
+  O texto do resumo no `OF_STATUS` foi corrigido depois ("movimentos gravados") e vai no próximo push.
 
 ### H6: Caixas e progresso da reserva
 - Cada CDB é ligado a uma caixa por `OF_AJUSTES`, com `tipo = INV` e o nome da caixa em `apelido`.

@@ -263,7 +263,7 @@ function sincronizarInvestimentos(itemIds) {
   var ativos = fotos.filter(function (f) { return f.saldo > 0; });
   var total = ativos.reduce(function (s, f) { return s + f.saldo; }, 0);
   return ativos.length + ' ativo(s) de ' + fotos.length + ' · R$ ' + total.toFixed(2) +
-         ' · movimentos lidos de ' + lidos + ' · ' + movNovo.length + ' no histórico';
+         ' · movimentos relidos de ' + lidos + ' CDB(s) · ' + movNovo.length + ' movimentos gravados';
 }
 
 /**
