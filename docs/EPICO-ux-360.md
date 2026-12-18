@@ -19,7 +19,7 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | # | História | Status |
 |---|---|---|
 | M | Mockup HTML do app completo (antes de qualquer código) | ✅ 18/12 |
-| H1 | Modo local (dados reais, só em dev, sem gravar) e captura de telas | ⬜ |
+| H1 | Modo local (dados reais, só em dev, sem gravar) e captura de telas | ✅ 18/12 |
 | H2 | Auditoria 360, checada item a item contra o app real | ⬜ |
 | H3+ | Implementação do mockup aprovado, uma história por vez | ⬜ |
 
@@ -37,6 +37,19 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
   - **Cadastros:** o plano com vigências, as categorias e o dicionário, as pessoas, os cartões e a
     conexão.
 
+### H1: modo local e captura de telas
+- `npm run dev` e depois `/gestao-financeira/?local&tab=4&mes=2026-12`. O app abre sem login, lê
+  `docs/privado/snapshot.json` e tem uma faixa âmbar no topo.
+- **Nada é gravado.** As três portas de escrita para a API do Sheets saem antes de tocar a rede.
+  - Teste feito: desmarcar um pago no modo local. A tela mudou, o app tentou limpar e regravar
+    `CHECKLIST_PAGO`, a trava barrou as duas operações e nenhuma requisição saiu para o Google. A aba
+    continuou com as mesmas linhas.
+- **O modo local não existe em produção.** Ele depende de `import.meta.env.DEV`, e o `dist/` não tem
+  nenhum rastro dele (`grep` vazio).
+- A seção 23 do `qa-app.cjs` lê essas travas no fonte e conta as chamadas à API (só as quatro portas).
+- `npm run telas -- <rodada> <mes>` grava 24 prints (6 telas × desktop, desktop inteira, celular,
+  celular inteira) em `docs/privado/telas/<rodada>/`. A rodada `antes-e2` é a linha de base do épico.
+
 ## Registro de decisões
 
 | Data | Decisão | Por quê |
@@ -46,4 +59,5 @@ a história do mês: entrou, saiu, estou no plano, o que falta pagar, o que vem 
 | 18/12/2026 | O plano vira um cadastro com vigências ("nova vigência a partir de [mês]") | Requisito herdado da H2.1 do E1: o mesmo cadastro tem que servir daqui a anos, sem fase de vida na tela. O contexto da vida vai como texto livre no motivo |
 | 18/12/2026 | Mockup aprovado, e Futuro ganha os **gastos recorrentes** | Pedido do Caulin na aprovação: ver, além das parcelas, as assinaturas, o seguro do carro e as contas fixas. O compromisso futuro tem duas camadas, recorrentes (a base que se repete) e parcelas (que vão acabando), num gráfico empilhado com o par magenta `#e24d8b` e azul `#338ced`, validado. Cada recorrente mostra o valor por mês e por ano |
 | 18/12/2026 | Futuro: o gráfico vai em largura cheia, e as duas colunas embaixo ficam com alturas parecidas | Com os recorrentes, a coluna da esquerda ficou com o dobro da altura da direita. Isso é o defeito que o plano da tela Metas (04/12) já mandava evitar |
+| 18/12/2026 | A captura usa o protocolo do DevTools, não `msedge --screenshot` | No Windows, a janela headless tem largura mínima de ~500px. Pedindo 390, o app se desenhava em 500 e a foto saía cortada, então o celular nunca aparecia de verdade. A emulação de viewport faz o `matchMedia` do app enxergar 390. Não precisa de dependência nova, porque o WebSocket é nativo do Node 22+ |
 | 18/12/2026 | **Em aberto, para a implementação:** onde gravar o "Encerrar" de um recorrente | Recorrente = fixo no cartão ou conta fixa. Encerrar precisa durar entre syncs, e o candidato natural é o `OF_AJUSTES` (decisão do usuário), não uma coluna nova. Decidir na história que construir o Futuro |

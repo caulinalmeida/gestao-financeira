@@ -12,6 +12,7 @@
     "qa": "node scripts/qa-apps-script.cjs && node scripts/qa-app.cjs",
     "qa:sync": "node scripts/qa-apps-script.cjs",
     "qa:app": "node scripts/qa-app.cjs",
+    "telas": "node scripts/capturar-telas.cjs",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d dist"
   },

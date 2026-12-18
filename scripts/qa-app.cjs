@@ -1253,6 +1253,50 @@ console.log('\n=== 22. calcMetas: o mês contra o plano ===');
   eq('a mesma função serve para outra pessoa', [outra.renda, outra.grupos.NEC.valor], [3000, 1000 + 100 + 150 + 200]);
 }
 
+// ── 23. Modo local (épico UX 360, H1) ────────────────────────────────────────
+// O modo local lê um snapshot e não pode gravar NADA na planilha de produção.
+// Não dá para executar o React aqui, então a garantia é lida no fonte: cada
+// porta de saída para a API do Sheets começa saindo no modo local.
+console.log('\n=== 23. Modo local: nunca grava, nunca vai para produção ===');
+{
+  const linhaModo = extrairLinha('const MODO_LOCAL=');
+  ok('MODO_LOCAL depende de import.meta.env.DEV (o build de produção o elimina)',
+    !!linhaModo && /=\s*import\.meta\.env\.DEV\s*&&/.test(linhaModo), linhaModo);
+
+  const primeiraLinha = assinatura => {
+    const corpo = extrair(assinatura);
+    if (!corpo) return null;
+    return corpo.slice(corpo.indexOf('{') + 1).split('\n').map(l => l.trim()).find(Boolean);
+  };
+  for (const f of ['async function sheetsAppend(', 'async function sheetsClear(', 'async function sheetsUpdate(']) {
+    const l = primeiraLinha(f);
+    ok(f.replace('async function ', '').replace('(', '') + ' sai antes de tocar a rede no modo local',
+      !!l && /^if\s*\(\s*MODO_LOCAL\s*\)\s*\{[^}]*return\s*;\s*\}$/.test(l), l);
+  }
+  ok('sheetsGet lê do snapshot no modo local, antes de pedir token',
+    /^if\s*\(\s*MODO_LOCAL\s*\)\s*return\s+faixaDoSnapshot\(/.test(primeiraLinha('async function sheetsGet(') || ''));
+  for (const f of ['function getStoredToken(', 'async function getToken(']) {
+    ok(f.replace(/async |function /g, '').replace('(', '') + ' não abre o login do Google no modo local',
+      /^if\s*\(\s*MODO_LOCAL\s*\)\s*return\s*"local"\s*;$/.test(primeiraLinha(f) || ''));
+  }
+  // Uma chamada nova à API fora dessas quatro portas escaparia da trava acima.
+  const chamadasApi = (src.match(/fetch\(`\$\{API_BASE\}/g) || []).length;
+  eq('chamadas à API do Sheets (só as quatro portas)', chamadasApi, 4);
+
+  const corpoFaixa = extrair('function faixaDoSnapshot(');
+  ok('faixaDoSnapshot existe', !!corpoFaixa);
+  if (corpoFaixa) {
+    const faixa = new vm.Script(corpoFaixa + '; faixaDoSnapshot').runInNewContext({});
+    // O snapshot vem sem o cabeçalho: o índice 0 é a linha 2 da planilha.
+    const snap = { ABA: [['a', 'b', 'c', 'd'], ['e', 'f', 'g', 'h'], ['i', 'j', 'k', 'l']] };
+    eq('faixa A2:B corta as colunas', faixa(snap, 'ABA!A2:B'), [['a', 'b'], ['e', 'f'], ['i', 'j']]);
+    eq('faixa B3:C começa na linha 3', faixa(snap, 'ABA!B3:C'), [['f', 'g'], ['j', 'k']]);
+    eq('faixa de uma coluna só (A2)', faixa(snap, 'ABA!A2'), [['a'], ['e'], ['i']]);
+    eq('aba ausente vira lista vazia, como a API', faixa(snap, 'NAO_EXISTE!A2:I'), []);
+    eq('coluna de duas letras (AA)', faixa({ X: [Array.from({ length: 28 }, (_, i) => i)] }, 'X!AA2:AB'), [[26, 27]]);
+  }
+}
+
 console.log('\n' + '='.repeat(52));
 console.log('RESULTADO: ' + passes + ' passaram, ' + falhas + ' falharam');
 console.log('='.repeat(52));

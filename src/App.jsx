@@ -133,10 +133,41 @@ function faturasPendentesDoBanco(mesRef,cartoes,faturas,hoje){
   });
 }
 
+// ── Modo local (SÓ em desenvolvimento) ────────────────────────────────────────
+// `npm run dev` + `?local` na URL: o app lê uma cópia das abas
+// (docs/privado/snapshot.json, fora do git), pula o login e NÃO GRAVA NADA —
+// as três funções de escrita saem antes de tocar a rede. Serve para ver e
+// fotografar as telas com dados reais sem arriscar a planilha de produção.
+//
+// `import.meta.env.DEV` é `false` no build: o Vite elimina este ramo inteiro e
+// o site publicado não tem como entrar em modo local. O qa-app.cjs (seção 23)
+// confere as duas coisas no fonte.
+const MODO_LOCAL=import.meta.env.DEV&&new URLSearchParams(window.location.search).has("local");
+const parametroLocal=nome=>MODO_LOCAL?new URLSearchParams(window.location.search).get(nome):null;
+let snapshotLocal=null;
+async function lerSnapshotLocal(){
+  if(!snapshotLocal){
+    const r=await fetch(`${import.meta.env.BASE_URL}docs/privado/snapshot.json`);
+    if(!r.ok) throw new Error("Modo local: falta docs/privado/snapshot.json (ver CLAUDE.md).");
+    snapshotLocal=await r.json();
+  }
+  return snapshotLocal;
+}
+/** "OF_AJUSTES!A2:I" → as linhas da aba, cortadas nas colunas da faixa. */
+function faixaDoSnapshot(snap,range){
+  const m=String(range).match(/^([^!]+)!([A-Z]+)(\d+)(?::([A-Z]+))?/);
+  if(!m) return [];
+  const col=l=>l.split("").reduce((a,c)=>a*26+c.charCodeAt(0)-64,0)-1;
+  const c0=col(m[2]),c1=m[4]?col(m[4]):c0;
+  // O snapshot já vem sem o cabeçalho (linha 1): a linha N da faixa é o índice N-2.
+  return (snap[m[1]]||[]).slice(Math.max(0,Number(m[3])-2)).map(r=>r.slice(c0,c1+1));
+}
+
 // ── Google Auth ───────────────────────────────────────────────────────────────
 let tokenClient = null;
 
 function getStoredToken(){
+  if(MODO_LOCAL) return "local";
   try{
     const t=sessionStorage.getItem("gf_token");
     const exp=sessionStorage.getItem("gf_token_exp");
@@ -167,6 +198,7 @@ function loadGsiScript(){
 }
 
 async function getToken(forceConsent=false){
+  if(MODO_LOCAL) return "local";
   await loadGsiScript();
   const stored=getStoredToken();
   if(stored&&!forceConsent) return stored;
@@ -187,6 +219,7 @@ async function getToken(forceConsent=false){
 
 // ── Sheets API ────────────────────────────────────────────────────────────────
 async function sheetsGet(range){
+  if(MODO_LOCAL) return faixaDoSnapshot(await lerSnapshotLocal(),range);
   const tok=await getToken();
   const r=await fetch(`${API_BASE}/values/${encodeURIComponent(range)}`,{headers:{Authorization:`Bearer ${tok}`}});
   const d=await r.json();
@@ -194,6 +227,7 @@ async function sheetsGet(range){
 }
 
 async function sheetsAppend(range,values){
+  if(MODO_LOCAL){ console.info("[modo local] não gravado:",range,values.length,"linhas"); return; }
   const tok=await getToken();
   await fetch(`${API_BASE}/values/${encodeURIComponent(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,{
     method:"POST",headers:{Authorization:`Bearer ${tok}`,"Content-Type":"application/json"},
@@ -202,6 +236,7 @@ async function sheetsAppend(range,values){
 }
 
 async function sheetsClear(range){
+  if(MODO_LOCAL){ console.info("[modo local] não limpo:",range); return; }
   const tok=await getToken();
   await fetch(`${API_BASE}/values/${encodeURIComponent(range)}:clear`,{
     method:"POST",headers:{Authorization:`Bearer ${tok}`},
@@ -212,6 +247,7 @@ async function sheetsClear(range){
 // célula `pedido_sync` em OF_STATUS — a única coisa que o app escreve numa
 // aba que pertence ao Apps Script.
 async function sheetsUpdate(range,values){
+  if(MODO_LOCAL){ console.info("[modo local] não gravado:",range); return; }
   const tok=await getToken();
   await fetch(`${API_BASE}/values/${encodeURIComponent(range)}?valueInputOption=RAW`,{
     method:"PUT",headers:{Authorization:`Bearer ${tok}`,"Content-Type":"application/json"},
@@ -2592,7 +2628,8 @@ function useMediaQuery(query){
 
 // ── Main App ──────────────────────────────────────────────────────────────────
 export default function App(){
-  const [tab,setTab]=useState(0);
+  // `?local&tab=4&mes=2026-12` abre direto numa tela e num mês (captura de telas).
+  const [tab,setTab]=useState(()=>Number(parametroLocal("tab"))||0);
   const [faturaTab,setFaturaTab]=useState(0);
   // Sem cartão ainda: cai no mês do calendário e loadAllData corrige depois,
   // já com o dia de fechamento em mãos.
@@ -2898,7 +2935,7 @@ export default function App(){
         // fechamento valer já neste primeiro cálculo.
         const atual=mesAtualKey(ofCards);
         const ordenados=[...allMeses].sort();
-        setMesRef(ordenados.includes(atual)?atual:ordenados[ordenados.length-1]);
+        setMesRef(parametroLocal("mes")||(ordenados.includes(atual)?atual:ordenados[ordenados.length-1]));
       }
       setSyncStatus("salvo ✓");
       setTimeout(()=>setSyncStatus(""),2500);
@@ -3243,6 +3280,11 @@ export default function App(){
     <div style={{minHeight:"100vh",background:C.bg,fontFamily:"system-ui,sans-serif",color:C.text}}>
 
       {/* Topbar */}
+      {MODO_LOCAL&&(
+        <div className="bg-gf-amber-50 px-3 py-1 text-center text-meta font-bold text-gf-amber-600">
+          MODO LOCAL · dados de docs/privado/snapshot.json · nada é gravado na planilha
+        </div>
+      )}
       <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-2 border-b border-gf-border bg-gf-surface/95 px-3 backdrop-blur-md md:h-[58px] md:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-gf-teal-50 text-lead">📊</span>

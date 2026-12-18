@@ -509,7 +509,28 @@ npm run dev          # http://localhost:5173/gestao-financeira/
 npm run qa           # testes do sincronizador + das funções puras do app
 npm run lint
 npm run build
+npm run telas -- <rodada> <mes>   # prints de todas as telas (precisa do dev rodando)
 ```
+
+### Modo local: ver o app com dados reais sem tocar na planilha
+
+`http://localhost:5173/gestao-financeira/?local&tab=4&mes=2026-12` abre o app **sem login**, lendo
+`docs/privado/snapshot.json`. `tab` é o índice da aba (0 Fatura … 5 Config), e `mes` é o mês a abrir.
+Uma faixa âmbar no topo avisa que o app está nesse modo.
+
+- **Nada é gravado.** `sheetsAppend`, `sheetsClear` e `sheetsUpdate` saem na primeira linha quando
+  `MODO_LOCAL` está ligado, e o console mostra `[modo local] não gravado`. Dá para editar à vontade:
+  some no F5.
+- **Não existe em produção.** `MODO_LOCAL` depende de `import.meta.env.DEV`, e o Vite elimina o ramo no
+  build. A seção 23 do `qa-app.cjs` confere as travas no fonte e recusa uma chamada nova à API do Sheets
+  fora das quatro portas (`sheetsGet`/`Append`/`Clear`/`Update`). **Toda chamada nova à API passa por
+  elas**, senão escapa da trava.
+- **Snapshot:** de dentro de `apps-script/`, rode `clasp run exportarAbasDoApp > ../docs/privado/snapshot.json`.
+  Tem valores reais, por isso fica em `docs/privado/`. É uma fotografia: refaça quando quiser dados novos.
+- **`npm run telas`** fotografa as 6 abas em desktop e celular (24 PNGs) para
+  `docs/privado/telas/<rodada>/`. Usa o Edge headless pelo **protocolo do DevTools**, não pelo
+  `--screenshot`. No Windows, a janela headless não fica abaixo de ~500px, e o print do celular saía em
+  500 cortado em 390. A emulação de viewport é o que faz o `matchMedia` do app ver 390.
 
 Depois de qualquer alteração, o fluxo de publicação é sempre:
 ```bash

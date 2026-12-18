@@ -438,12 +438,16 @@ function testarInvestimentos() {
  *
  *   clasp run exportarAbasDoApp > <arquivo fora do repositório>
  *
+ * É também o snapshot do MODO LOCAL do app (`docs/privado/snapshot.json`):
+ * por isso exporta todas as abas que o app lê, não só as de cálculo.
+ *
  * Só leitura. O arquivo gerado tem valores reais: nunca dentro do repo.
  */
 function exportarAbasDoApp() {
   var ss = SpreadsheetApp.getActive();
   var abas = ['RENDA_DESPESAS', 'CARTAO_CREDITO', 'INVESTIMENTOS', 'DICIONARIO',
-              'OF_TRANSACOES', 'OF_CARTOES', 'OF_FATURAS', 'OF_AJUSTES', 'METAS'];
+              'OF_TRANSACOES', 'OF_CARTOES', 'OF_FATURAS', 'OF_AJUSTES', 'METAS',
+              'OF_STATUS', 'PESSOAS', 'CHECKLIST_PAGO'];
   var out = {};
   abas.forEach(function (n) {
     var a = ss.getSheetByName(n);
