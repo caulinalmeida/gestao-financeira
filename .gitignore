@@ -30,3 +30,7 @@ dist-ssr
 # Apps Script — credenciais do clasp (NUNCA versionar)
 .clasprc.json
 apps-script/.clasp.json
+
+# Documentos com valores reais (salario, saldos, endereco). O repo e' publico
+# e o fluxo de publicacao usa `git add .`: o que esta' aqui nunca pode subir.
+docs/privado/

@@ -28,14 +28,21 @@ gestao-financeira/
 │   ├── lib/utils.js      ← cn(), exigido por todo componente do shadcn
 │   ├── components/ui/    ← shadcn VENDORIZADO: não editar à mão, o CLI reescreve
 │   └── main.jsx          ← entry point padrão do Vite
-├── apps-script/          ← o sincronizador do Pluggy (colado no editor do Apps Script)
+├── apps-script/          ← o sincronizador do Pluggy (enviado ao editor pelo clasp)
 ├── scripts/qa-*.cjs      ← testes; extraem as funções puras e rodam fora do React
 ├── docs/SETUP-PLUGGY.md  ← configuração externa passo a passo
+├── docs/EPICO-*.md       ← épico em andamento: histórias, status, decisões
+├── docs/privado/         ← IGNORADA pelo git: documentos com valores reais
 ├── index.html
 ├── vite.config.js        ← contém `base: '/gestao-financeira/'` (obrigatório pro GitHub Pages)
 ├── package.json          ← scripts: dev, build, lint, qa, deploy
 └── CLAUDE.md             ← este arquivo
 ```
+
+> **O repositório é público** (o GitHub Pages exige isso no plano gratuito), e o fluxo de
+> publicação usa `git add .`. Salário, saldo, endereço, valor do financiamento, tetos e metas
+> do orçamento **nunca** entram no código nem em `docs/`: os documentos vão em `docs/privado/`,
+> e os parâmetros do orçamento moram na planilha (aba `METAS`), não em constante no código.
 
 `App.jsx` é intencionalmente um arquivo único grande. Não foi dividido em componentes/arquivos separados ainda — se for refatorar, preservar toda a lógica de negócio abaixo.
 
@@ -445,6 +452,11 @@ Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa e
 - Não colocar `clientId`/`clientSecret` do Pluggy no repositório ou no bundle
 - Não reintroduzir o import de CSV — foi removido de propósito quando o Open Finance passou a funcionar
 
+## Épico em andamento
+
+**E1: Metas e Reserva**, em [`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md). Uma história
+por vez: implementar, testar, registrar e entregar local. Commit e deploy só com o OK do Caulin.
+
 ## Ideias para evoluir (backlog)
 
 - Otimizar sync para update incremental em vez de clear+append total (importante se o histórico crescer muito)
@@ -473,4 +485,11 @@ git push
 ```
 (o `deploy` publica no GitHub Pages via branch `gh-pages`; o `push` mantém o código-fonte sincronizado na branch `main`)
 
-**Alterou o `apps-script/`?** O `deploy` não publica isso. É preciso colar os arquivos alterados no editor do Apps Script da planilha (Extensões → Apps Script) e salvar.
+**Alterou o `apps-script/`?** O `deploy` não publica isso. Quem envia é o **clasp**, de dentro de `apps-script/`: `clasp push --force`, e `clasp run <função>` para executar e ler o retorno sem abrir o editor. O `.clasp.json` (com o scriptId) é gitignored, e o `.claspignore` faz o push levar só `.gs` e `appsscript.json`.
+
+Três armadilhas do clasp, todas vistas na prática:
+- **`npx @google/clasp` pode travar sem mostrar nada**, até num `show-authorized-user`. Chamando o clasp instalado direto pelo `node` (`node <cache do npx>/@google/clasp/build/src/index.js <comando>`), responde em 2 s.
+- **O login vence** (`invalid_grant`), provavelmente pelo limite de 7 dias de token em projeto GCP em modo de teste. Para refazer: `clasp login --creds <arquivo> --use-project-scopes --include-clasp-scopes`.
+- **O `clasp login` só mostra o link de autorização num terminal interativo.** Num shell sem TTY ele espera calado. Rode numa janela visível do PowerShell.
+
+Antes de um push depois de muito tempo, faça `clasp pull` numa pasta temporária e compare com o repositório: alguém pode ter editado direto no editor.
