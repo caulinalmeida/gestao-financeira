@@ -349,3 +349,84 @@ function historicoSync() {
 
   return log.join('\n');
 }
+
+/**
+ * Os cofrinhos do Itaú chegam pelo Open Finance?
+ *
+ * Pergunta antes de construir qualquer coisa: o item do Meu Pluggy expõe o
+ * produto INVESTMENTS? E, se expõe, os cofrinhos aparecem como investimento
+ * (CDB/RDB, com taxa e rendimento) ou só como saldo de conta (BANK)? A
+ * resposta decide se a carteira de renda fixa entra sozinha ou à mão.
+ *
+ * Só lê. Não grava nada na planilha.
+ */
+function testarInvestimentos() {
+  var log = [];
+  function p(s) { log.push(s); Logger.log(s); }
+  function brl(v) { return v == null ? '—' : 'R$ ' + Number(v).toFixed(2); }
+
+  p('=== OS INVESTIMENTOS CHEGAM PELO OPEN FINANCE? ===');
+
+  pluggyItems().ids.forEach(function (itemId) {
+    p('');
+    var it = pluggyItem(itemId);
+    var prods = (it.body && it.body.products) || [];
+    p('Item ' + itemId);
+    p('  conector: ' + ((it.body && it.body.connector && it.body.connector.name) || '?'));
+    p('  produtos autorizados: ' + (prods.length ? prods.join(', ') : '(campo ausente)'));
+
+    // 1) Investimentos
+    var inv = pluggyGet('/investments', { itemId: itemId, pageSize: 500 });
+    p('');
+    p('1) GET /investments → HTTP ' + inv.code + (inv.ok ? ' ✅' : ' ❌'));
+    if (!inv.ok) {
+      p('   ' + JSON.stringify(inv.body).slice(0, 300));
+    } else {
+      var lista = inv.body.results || [];
+      p('   ' + lista.length + ' investimento(s)');
+      lista.forEach(function (x) {
+        p('   • ' + x.name + '  [' + x.type + (x.subtype ? '/' + x.subtype : '') + ']');
+        p('       saldo ' + brl(x.balance) + ' · aplicado ' + brl(x.amountOriginal) +
+          ' · lucro ' + brl(x.amountProfit));
+        p('       taxa ' + (x.rate != null ? x.rate + ' ' + (x.rateType || '') : '—') +
+          ' · venc ' + (x.dueDate || '—') + ' · status ' + (x.status || '—') +
+          ' · 12m ' + (x.lastTwelveMonthsRate != null ? x.lastTwelveMonthsRate : '—'));
+      });
+      if (lista.length) {
+        p('');
+        p('   Campos crus do primeiro (para saber o que dá para usar):');
+        p('   ' + JSON.stringify(lista[0]).slice(0, 1500));
+
+        // Movimentações: sem elas não há "quanto coloquei" mês a mês.
+        var tx = pluggyGet('/investments/' + lista[0].id + '/transactions', { pageSize: 50 });
+        p('');
+        p('   GET /investments/{id}/transactions → HTTP ' + tx.code +
+          (tx.ok ? ' (' + ((tx.body.results || []).length) + ' movimentos)' : ''));
+        if (tx.ok && tx.body.results && tx.body.results.length) {
+          p('   ' + JSON.stringify(tx.body.results[0]).slice(0, 600));
+        }
+      }
+    }
+
+    // 2) Contas de depósito: se o cofrinho não vier como investimento, pode
+    //    estar embutido no saldo da conta (ou numa conta poupança à parte).
+    var contas = pluggyGet('/accounts', { itemId: itemId, type: 'BANK' });
+    p('');
+    p('2) GET /accounts?type=BANK → HTTP ' + contas.code + (contas.ok ? ' ✅' : ' ❌'));
+    if (contas.ok) {
+      (contas.body.results || []).forEach(function (a) {
+        p('   • ' + a.name + ' [' + a.subtype + '] saldo ' + brl(a.balance));
+        if (a.bankData) p('       bankData: ' + JSON.stringify(a.bankData).slice(0, 300));
+      });
+    }
+  });
+
+  p('');
+  p('Como ler:');
+  p('  • /investments com os cofrinhos listados → dá para sincronizar sozinho.');
+  p('  • /investments 200 mas vazio, ou 403 → o Meu Pluggy não traz; renda');
+  p('    fixa entra à mão (um saldo por mês por cofrinho basta).');
+  p('  • Cofrinho só como saldo de conta → dá o total, sem o rendimento.');
+
+  return log.join('\n');
+}
