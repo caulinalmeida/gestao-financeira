@@ -582,6 +582,112 @@ console.log('\n=== _mesRefTexto (getValues devolve Date, não só texto) ===');
   eq('_mesDaLinha devolve vazio no que não reconhece', ML('sei lá'), '');
 }
 
+// ── 12. Investimentos (E1-H5) ────────────────────────────────────────────────
+// Formato do /investments do Itaú via Meu Pluggy, conferido em 18/12/2026.
+// Valores FICTÍCIOS: o repositório é público.
+console.log('\n=== 12. Investimentos: mapeamento, movimentos e histórico ===');
+{
+  const S = sandbox;
+  const cru = {
+    id: 'inv-1', name: 'CDB - ITAU UNIBANCO S.A.  ', balance: 1000.456, amountOriginal: 990,
+    type: 'FIXED_INCOME', subtype: 'CDB', rate: 100, rateType: 'CDI', itemId: 'item-1',
+    purchaseDate: '2026-12-15T03:00:00.000Z', issueDate: '2026-12-14T03:00:00.000Z',
+    dueDate: '2031-11-19T03:00:00.000Z', status: 'ACTIVE', date: '2026-12-18T03:29:22.000Z'
+  };
+  const inv = S._mapearInvestimento(cru, 'item-x', '');
+  eqArr('investimento segue a ordem do contrato (menos atualizado_em)',
+        Object.keys(inv), S.COLS_INVEST.filter(c => c !== 'atualizado_em'));
+  eq('nome sem espaço sobrando', inv.nome, 'CDB - ITAU UNIBANCO S.A.');
+  eq('saldo arredonda em centavos', inv.saldo, 1000.46);
+  eq('aplicado = amountOriginal', inv.aplicado, 990);
+  eq('data da compra vira AAAA-MM-DD', inv.data_compra, '2026-12-15');
+  eq('vencimento vira AAAA-MM-DD', inv.vencimento, '2031-11-19');
+  eq('data do saldo vira AAAA-MM-DD', inv.data_saldo, '2026-12-18');
+  eq('item do próprio investimento vence o do laço', inv.item_id, 'item-1');
+  eq('sem purchaseDate, usa a emissão',
+     S._mapearInvestimento({ ...cru, purchaseDate: null }, 'i', '').data_compra, '2026-12-14');
+  eq('saldo nulo vira 0', S._mapearInvestimento({ ...cru, balance: null }, 'i', '').saldo, 0);
+
+  // Quando reler os movimentos: ativo sempre; resgatado uma vez só.
+  const resg = { status: 'TOTAL_WITHDRAWAL' };
+  ok('ativo: relê sempre', S._precisaLerMov({ status: 'ACTIVE' },
+     { status: 'ACTIVE', movimentos_lidos_em: '2026-12-01' }) === true);
+  ok('resgatado e novo na lista: lê', S._precisaLerMov(resg, null) === true);
+  ok('resgatado agora (antes era ativo): lê para pegar o resgate',
+     S._precisaLerMov(resg, { status: 'ACTIVE', movimentos_lidos_em: '2026-12-01' }) === true);
+  ok('resgatado e já lido depois do resgate: não relê',
+     S._precisaLerMov(resg, { status: 'TOTAL_WITHDRAWAL', movimentos_lidos_em: '2026-12-18' }) === false);
+  ok('resgatado na foto anterior mas nunca lido: lê',
+     S._precisaLerMov(resg, { status: 'TOTAL_WITHDRAWAL', movimentos_lidos_em: '' }) === true);
+
+  // Movimento: o resgate real veio SELL + DEBIT, com IR e IOF.
+  const mv = S._mapearMovInvest({
+    id: 'm1', amount: 500.5, netAmount: 498, type: 'SELL', movementType: 'DEBIT',
+    date: '2026-12-17T00:00:00.000Z', expenses: { incomeTax: 0.5, iof: 2 }
+  }, 'inv-1');
+  eqArr('movimento segue a ordem do contrato (menos atualizado_em)',
+        Object.keys(mv), S.COLS_INVEST_MOV.filter(c => c !== 'atualizado_em'));
+  eq('DEBIT é resgate', mv.tipo, 'RESGATE');
+  eq('valor bruto', mv.valor, 500.5);
+  eq('valor líquido', mv.valor_liquido, 498);
+  eq('IR', mv.ir, 0.5);
+  eq('IOF', mv.iof, 2);
+  eq('data', mv.data, '2026-12-17');
+  eq('CREDIT é aplicação', S._mapearMovInvest({ id: 'm', movementType: 'CREDIT', type: 'SELL' }, 'x').tipo, 'APLICACAO');
+  eq('sem movementType, BUY é aplicação', S._mapearMovInvest({ id: 'm', type: 'BUY' }, 'x').tipo, 'APLICACAO');
+  eq('sem netAmount, líquido = bruto', S._mapearMovInvest({ id: 'm', amount: 10, type: 'BUY' }, 'x').valor_liquido, 10);
+  eq('sem expenses, IR 0', S._mapearMovInvest({ id: 'm', amount: 10, type: 'BUY' }, 'x').ir, 0);
+
+  // Fusão dos movimentos: por id, o novo vence, piso fora, data desc.
+  const mm = S._mesclarMov(
+    [{ mov_id: 'a', data: '2026-09-01', valor: 1 }, { mov_id: 'b', data: '2026-10-01', valor: 2 },
+     { mov_id: 'velho', data: '2026-03-01', valor: 9 }],
+    [{ mov_id: 'b', data: '2026-10-01', valor: 20 }, { mov_id: 'c', data: '2026-12-01', valor: 3 }]);
+  eqArr('movimentos fundidos por id, data desc, sem o anterior ao piso',
+        mm.map(m => m.mov_id), ['c', 'b', 'a']);
+  eq('o movimento novo vence o gravado', mm.find(m => m.mov_id === 'b').valor, 20);
+  eq('reler o mesmo movimento não duplica', S._mesclarMov(mm, mm).length, 3);
+
+  // Histórico: última foto do mês vence; outros meses intactos.
+  const hist = [
+    { mes: '2026-11', investment_id: 'A', saldo: 900, aplicado: 900 },
+    { mes: '2026-12', investment_id: 'A', saldo: 950, aplicado: 940 },
+    { mes: '2026-12', investment_id: 'R', saldo: 300, aplicado: 300 },   // resgatado no meio do mês
+    { mes: '2026-05', investment_id: 'A', saldo: 1, aplicado: 1 }       // antes do piso
+  ];
+  const fotos = [
+    { investment_id: 'A', saldo: 1000, aplicado: 990, status: 'ACTIVE', data_saldo: '2026-12-18' },
+    { investment_id: 'R', saldo: 0, aplicado: 0, status: 'TOTAL_WITHDRAWAL', data_saldo: '2026-12-18' },
+    { investment_id: 'N', saldo: 50, aplicado: 50, status: 'ACTIVE', data_saldo: '2026-12-18' }
+  ];
+  const h2 = S._mesclarHist(hist, fotos, '2026-12');
+  const dez = h2.filter(h => h.mes === '2026-12');
+  eq('dezembro tem só os CDBs com saldo', dez.length, 2);
+  eq('a foto nova substitui a do mês', dez.find(h => h.investment_id === 'A').saldo, 1000);
+  ok('o CDB resgatado no mês some do mês', !dez.some(h => h.investment_id === 'R'));
+  ok('CDB novo entra no mês', dez.some(h => h.investment_id === 'N'));
+  eq('novembro fica intacto', h2.find(h => h.mes === '2026-11').saldo, 900);
+  ok('mês antes do piso é descartado', !h2.some(h => h.mes === '2026-05'));
+  eq('mês mais recente primeiro', h2[0].mes, '2026-12');
+  eq('rodar duas vezes no mesmo mês não duplica', S._mesclarHist(h2, fotos, '2026-12').length, h2.length);
+  ok('virar o mês preserva o anterior',
+     S._mesclarHist(h2, fotos, '2027-01').filter(h => h.mes === '2026-12').length === 2);
+
+  // Número lido de volta da planilha (getDisplayValues, pt-BR).
+  eq('"16.025,07" volta como número', S._numPlanilha('16.025,07'), 16025.07);
+  eq('"195,00" volta como número', S._numPlanilha('195,00'), 195);
+  eq('"195.5" (sem vírgula) volta como número', S._numPlanilha('195.5'), 195.5);
+  eq('vazio volta como 0', S._numPlanilha(''), 0);
+
+  // O sync da fatura não pode depender dos investimentos.
+  const srcSync = fs.readFileSync(path.join(DIR, 'Sync.gs'), 'utf8');
+  const iFat = srcSync.indexOf('gravarTransacoes(transacoes');
+  const iInv = srcSync.indexOf('sincronizarInvestimentos(items.ids)');
+  ok('investimentos rodam DEPOIS de gravar a fatura', iFat > 0 && iInv > iFat);
+  ok('investimentos ficam num try próprio dentro do sync',
+     /try\s*\{[^}]*sincronizarInvestimentos\(items\.ids\)[\s\S]*?catch\s*\(eInv\)/.test(srcSync));
+}
+
 console.log('\n' + '='.repeat(52));
 console.log('RESULTADO: ' + passes + ' passaram, ' + falhas + ' falharam');
 console.log('='.repeat(52));

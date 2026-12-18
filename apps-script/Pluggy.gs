@@ -202,6 +202,39 @@ function pluggyFaturas(accountId) {
 }
 
 /**
+ * Uma listagem paginada por NÚMERO de página (`page`/`totalPages`), que é o
+ * formato do /investments e do /investments/{id}/transactions — diferente do
+ * /v2/transactions, que pagina por cursor. Lança em erro HTTP: quem chama
+ * (sincronizarInvestimentos) isola a falha do resto do sync.
+ */
+function _pluggyPaginado(caminho, params, rotulo) {
+  var todas = [];
+  for (var pag = 1; pag <= 50; pag++) {             // trava contra loop infinito
+    var q = {};
+    Object.keys(params || {}).forEach(function (k) { q[k] = params[k]; });
+    q.page = pag;
+    q.pageSize = 500;
+    var r = pluggyGet(caminho, q);
+    if (!r.ok) throw new Error('Falha ao listar ' + rotulo + ' (HTTP ' + r.code + ')');
+    todas = todas.concat((r.body && r.body.results) || []);
+    var total = (r.body && r.body.totalPages) || 1;
+    if (pag >= total) break;
+  }
+  return todas;
+}
+
+/** Investimentos do item: no Itaú, um CDB por aplicação de cofrinho. */
+function pluggyInvestimentos(itemId) {
+  return _pluggyPaginado('/investments', { itemId: itemId }, 'investimentos do item ' + itemId);
+}
+
+/** Aplicações e resgates de um investimento. */
+function pluggyMovInvestimento(investmentId) {
+  return _pluggyPaginado('/investments/' + investmentId + '/transactions', {},
+                         'movimentos do investimento ' + investmentId);
+}
+
+/**
  * Transações da conta no período. A API v2 usa paginação por CURSOR:
  * a resposta traz `next`, uma query string pronta para a próxima página.
  */

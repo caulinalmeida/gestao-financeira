@@ -11,6 +11,7 @@ autenticação nenhuma — é por isso que ficou aqui e não numa função serve
 |---|---|
 | `OF_TRANSACOES` | só este script |
 | `OF_CARTOES` | só este script |
+| `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV` | só este script (investimentos, `Investimentos.gs`) |
 | `OF_STATUS` | só este script (exceto a chave `pedido_sync`, escrita pelo app) |
 | `OF_AJUSTES` | só o app (`App.jsx`) |
 | `CARTAO_CREDITO`, `RENDA_DESPESAS`, `INVESTIMENTOS`, `DICIONARIO` | só o app |
@@ -51,6 +52,8 @@ criarGatilhos()          liga a automação
 | `simularMigracaoMeses()` | Prévia de `MAIO` → `2026-05` | não |
 | `migrarMeses()` | Aplica a migração | **sim** |
 | `sincronizarAgora()` | Sincroniza na hora | **sim** |
+| `sincronizarInvestimentosAgora()` | Só os investimentos (as três abas `OF_INVEST*`) | **sim** |
+| `testarInvestimentos()` | Campos crus do `/investments` e dos movimentos | não |
 | `criarGatilhos()` | Sync diário (5h) + poller de 5 min | — |
 | `removerGatilhos()` | Desliga a automação | — |
 | `listarGatilhos()` | Mostra o que está configurado | não |

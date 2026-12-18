@@ -2,7 +2,8 @@
  * Acesso à planilha.
  *
  * REGRA CENTRAL DO PROJETO: cada aba tem UM único escritor.
- * Este script escreve SOMENTE em OF_TRANSACOES, OF_CARTOES e OF_STATUS.
+ * Este script escreve SOMENTE nas abas OF_* (transações, cartões, faturas,
+ * status, log do sync e as três de investimentos), nunca em OF_AJUSTES.
  * Ele nunca toca em CARTAO_CREDITO, RENDA_DESPESAS, INVESTIMENTOS, DICIONARIO
  * nem em OF_AJUSTES — essas são do app (App.jsx), que faz clear+append total.
  * Misturar escritores causaria perda de dados.
@@ -59,6 +60,10 @@ function garantirAbas() {
   aba(ABA_PESSOAS,    COLS_PESSOAS);
   aba(ABA_PAGO,       COLS_PAGO);
   aba(ABA_SYNC_LOG,   COLS_SYNC_LOG);
+  // Investimentos (H5): escritas por este script.
+  aba(ABA_INVEST,      COLS_INVEST);
+  aba(ABA_INVEST_HIST, COLS_INVEST_HIST);
+  aba(ABA_INVEST_MOV,  COLS_INVEST_MOV);
   // METAS também é do app. As colunas de mês ficam como TEXTO: se o usuário
   // digitar "2027-04" direto na planilha, o Sheets converteria para data e a
   // API devolveria "01/04/2027" — a mesma família do mes_ref virando Date.
@@ -67,7 +72,8 @@ function garantirAbas() {
        .setNumberFormat('@');
   var msg = '✅ Abas prontas: ' + [ABA_TRANSACOES, ABA_CARTOES, ABA_FATURAS,
                                    ABA_STATUS, ABA_AJUSTES, ABA_PESSOAS,
-                                   ABA_PAGO, ABA_SYNC_LOG, ABA_METAS].join(', ');
+                                   ABA_PAGO, ABA_SYNC_LOG, ABA_METAS, ABA_INVEST,
+                                   ABA_INVEST_HIST, ABA_INVEST_MOV].join(', ');
   Logger.log(msg);
   return msg;
 }

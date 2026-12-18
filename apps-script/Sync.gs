@@ -585,8 +585,21 @@ function sincronizar(motivo) {
     gravarFaturas(faturasOut);
     var res = gravarTransacoes(transacoes, accountIds, dataDe, dataAte);
 
+    // Investimentos DEPOIS da fatura e em try próprio: a fatura já está gravada,
+    // e um erro aqui (endpoint fora, conector sem INVESTMENTS) vira aviso no
+    // OF_STATUS em vez de derrubar o sync inteiro.
+    var invest = {};
+    try {
+      invest = { invest_sync: new Date(), invest_resumo: sincronizarInvestimentos(items.ids),
+                 invest_erro: '' };
+    } catch (eInv) {
+      invest = { invest_erro: String(eInv && eInv.message ? eInv.message : eInv),
+                 invest_erro_em: new Date() };
+      Logger.log('Aviso: investimentos não sincronizaram: ' + eInv);
+    }
+
     var segundos = Math.round((new Date() - inicio) / 1000);
-    statusGravar({
+    statusGravar(Object.assign(invest, {
       ultimo_sync: new Date(),
       ultimo_sync_motivo: motivo,
       ultimo_sync_resumo: cartoes.length + ' cartões · ' + res.gravadas + ' transações · ' +
@@ -594,7 +607,7 @@ function sincronizar(motivo) {
       // O mais desatualizado entre os items: é o que limita o que o app mostra.
       pluggy_atualizado_em: maisAntigoNoPluggy || '',
       ultimo_erro: avisos.length ? avisos.join(' | ') : ''
-    });
+    }));
 
     // Registra a observação. Duas colunas importam: quando NÓS lemos e quando o
     // PLUGGY visitou o banco. Com alguns dias disso dá para saber o horário em

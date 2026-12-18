@@ -133,6 +133,32 @@ var COLS_PAGO = ['mes_ref','chave'];
 var ABA_METAS  = 'METAS';
 var COLS_METAS = ['tipo','chave','valor','mes_inicio','mes_fim','obs'];
 
+// Investimentos (épico Metas e Reserva, H5). Os cofrinhos do Itaú chegam pelo
+// /investments como CDBs: um CDB por aplicação, todos com o nome "CDB - ITAU
+// UNIBANCO S.A.", sem o nome do cofrinho. Ligar CDB a caixa é decisão do
+// usuário e mora em OF_AJUSTES (tipo INV), não aqui. Escritor das três: este
+// script. O app só lê.
+//
+//   OF_INVESTIMENTOS  a foto de AGORA, um CDB por linha, reescrita inteira
+//   OF_INVEST_HIST    a última foto de cada MÊS DO CALENDÁRIO, por CDB. Sem ela
+//                     não há evolução: o /investments só sabe o saldo de hoje
+//   OF_INVEST_MOV     aplicações e resgates, com IR e IOF. É o que diz se o
+//                     aporte do mês saiu DE FATO, e não só se foi lançado
+//
+// Datas e mês são gravados como TEXTO (ISO / ANO-MÊS), e os valores com
+// formato numérico fixo: o que o app lê, o script grava sem deixar o Sheets
+// reinterpretar (ver o padrão recorrente no CLAUDE.md).
+var ABA_INVEST       = 'OF_INVESTIMENTOS';
+var COLS_INVEST      = ['investment_id','item_id','nome','tipo','subtipo','saldo','aplicado',
+                        'taxa','indexador','data_compra','vencimento','status','data_saldo',
+                        'movimentos_lidos_em','atualizado_em'];
+var ABA_INVEST_HIST  = 'OF_INVEST_HIST';
+var COLS_INVEST_HIST = ['mes','investment_id','saldo','aplicado','status','data_saldo',
+                        'atualizado_em'];
+var ABA_INVEST_MOV   = 'OF_INVEST_MOV';
+var COLS_INVEST_MOV  = ['mov_id','investment_id','data','tipo','valor','valor_liquido','ir',
+                        'iof','atualizado_em'];
+
 // Fuso para exibir horários nos diagnósticos. As datas em si são guardadas
 // como Date/ISO; isto é só apresentação.
 var FUSO = 'America/Sao_Paulo';
