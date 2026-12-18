@@ -533,9 +533,9 @@ Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa e
 ## Épico em andamento
 
 **E1: Metas e Reserva**, em [`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md): H5 (cofrinhos pelo
-sync) e H6 (caixas e progresso da reserva) construídas e commitadas localmente em 18/12/2026, com
-autonomia dada pelo Caulin. **Deploy, push e `clasp push` só depois de ele validar.** O **E2: Análise 360
-de UX** ([`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md)) já está publicado e espera a validação dele.
+sync) e H6 (caixas e progresso da reserva) construídas e publicadas em 18/12/2026 (site, GitHub e Apps
+Script). O **E2: Análise 360 de UX** ([`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md)) também está no ar.
+Os dois esperam a validação do Caulin; ajustes que saírem dela viram histórias novas.
 
 ## Ideias para evoluir (backlog)
 

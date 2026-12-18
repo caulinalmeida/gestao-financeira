@@ -115,7 +115,7 @@ o editor da H2 (linhas com tipo, chave, valor e vigência) continua valendo.
 - **No ar desde 18/12 (`clasp push` com o OK do Caulin):** o primeiro `sincronizarInvestimentosAgora()`
   gravou 21 CDBs (4 ativos), a foto de dezembro e 21 movimentos, com os formatos que o app lê (data
   ISO, valor pt-BR, mês `ANO-MÊS`). Falta o Caulin conferir os ativos com o app do banco.
-  O texto do resumo no `OF_STATUS` foi corrigido depois ("movimentos gravados") e vai no próximo push.
+  O texto do resumo no `OF_STATUS` foi corrigido depois ("movimentos gravados") e já foi enviado.
 
 ### H6: Caixas e progresso da reserva
 - Cada CDB é ligado a uma caixa por `OF_AJUSTES`, com `tipo = INV` e o nome da caixa em `apelido`.
