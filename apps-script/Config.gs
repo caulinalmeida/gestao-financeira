@@ -122,6 +122,17 @@ var COLS_PESSOAS = ['nome'];
 var ABA_PAGO  = 'CHECKLIST_PAGO';
 var COLS_PAGO = ['mes_ref','chave'];
 
+// Parâmetros do orçamento (épico Metas e Reserva): a regra de divisão do mês,
+// os tetos por categoria, as fases do aporte e a meta da reserva. Moram na
+// planilha, não no código, porque o repositório é público. Escrita pelo app.
+//   tipo  REGRA (chave NEC|DES|INV, valor em %) · TETO (chave = categoria, R$)
+//         APORTE (chave MENSAL, R$) · META (chave RESERVA, R$)
+//   mes_inicio/mes_fim  'ANO-MÊS'; vazio = sem limite daquele lado
+// NÃO entra na limpeza de histórico (Limpeza.gs): é configuração, não dado do
+// mês, e uma fase iniciada antes do piso continua valendo.
+var ABA_METAS  = 'METAS';
+var COLS_METAS = ['tipo','chave','valor','mes_inicio','mes_fim','obs'];
+
 // Fuso para exibir horários nos diagnósticos. As datas em si são guardadas
 // como Date/ISO; isto é só apresentação.
 var FUSO = 'America/Sao_Paulo';

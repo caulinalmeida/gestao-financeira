@@ -79,12 +79,12 @@ O app faz `clear + append` total do que é dele; o Apps Script faz o mesmo do qu
 
 | Aba | Escritor |
 |---|---|
-| `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO` | **o app** |
+| `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS` | **o app** |
 | `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG` | **o Apps Script** |
 
 Exceção controlada e única: a chave `pedido_sync` em `OF_STATUS` é escrita pelo app (botão "Atualizar agora") e lida/limpa pelo Apps Script.
 
-`OF_AJUSTES`, `PESSOAS` e `CHECKLIST_PAGO` são escritas pelo app mas **criadas** pelo Apps Script (`garantirAbas()`), porque o app só sabe fazer clear/append — não sabe criar aba.
+`OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO` e `METAS` são escritas pelo app mas **criadas** pelo Apps Script (`garantirAbas()`), porque o app só sabe fazer clear/append — não sabe criar aba.
 
 ### Frescor: três saltos, não um
 
@@ -298,6 +298,17 @@ account_id | mes_ref | vencimento | fechamento | total_banco | atualizado_em
 mes_ref | chave
 ```
 A `chave` vem do **conteúdo** da linha, não do id — contas e investimentos recebem `uid()` novo a cada carregamento, então persistir por id não sobreviveria ao F5. Editar valor ou descrição desmarca o pago, o que é o comportamento certo: virou outro lançamento.
+
+**METAS** (parâmetros do orçamento: regra do mês, tetos, fases do aporte, meta da reserva)
+```
+tipo | chave | valor | mes_inicio | mes_fim | obs
+```
+- `tipo`: `REGRA` (chave `NEC`/`DES`/`INV`, valor em %), `TETO` (chave = categoria, R$), `APORTE` (chave `MENSAL`, R$) e `META` (chave `RESERVA`, R$).
+- **Vigência:** para cada tipo+chave vale a linha de `mes_inicio` mais recente que já começou e não terminou (`metasVigentes()`). Por isso uma fase nova substitui a anterior **sem precisar fechar a antiga**, e a troca no mês da mudança é só uma linha com `mes_inicio` novo.
+- **Na REGRA, NEC e DES são TETOS e INV é PISO.** A soma não precisa dar 100, porque o que sobra é folga. Só soma acima de 100 é aviso.
+- `mes_inicio`/`mes_fim` são **texto** (`garantirAbas()` formata as colunas como `@`). Se alguém digitar uma data na planilha, `parseMesMeta()` ainda entende `01/04/2027`. O que não der para ler volta intacto e vira aviso no editor, em vez de virar "vale sempre" em silêncio.
+- **Os valores moram SÓ aqui**, nunca no código, porque o repositório é público. Editar pela Config do app. Editar direto na planilha só com o app fechado e F5 depois, porque o app reescreve a aba inteira na próxima edição.
+- Fica **fora** da limpeza de histórico (`Limpeza.gs`): é configuração, não dado do mês.
 
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms

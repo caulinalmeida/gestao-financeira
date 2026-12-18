@@ -59,9 +59,15 @@ function garantirAbas() {
   aba(ABA_PESSOAS,    COLS_PESSOAS);
   aba(ABA_PAGO,       COLS_PAGO);
   aba(ABA_SYNC_LOG,   COLS_SYNC_LOG);
+  // METAS também é do app. As colunas de mês ficam como TEXTO: se o usuário
+  // digitar "2027-04" direto na planilha, o Sheets converteria para data e a
+  // API devolveria "01/04/2027" — a mesma família do mes_ref virando Date.
+  var metas = aba(ABA_METAS, COLS_METAS);
+  metas.getRange(2, col(COLS_METAS, 'mes_inicio') + 1, Math.max(1, metas.getMaxRows() - 1), 2)
+       .setNumberFormat('@');
   var msg = '✅ Abas prontas: ' + [ABA_TRANSACOES, ABA_CARTOES, ABA_FATURAS,
                                    ABA_STATUS, ABA_AJUSTES, ABA_PESSOAS,
-                                   ABA_PAGO, ABA_SYNC_LOG].join(', ');
+                                   ABA_PAGO, ABA_SYNC_LOG, ABA_METAS].join(', ');
   Logger.log(msg);
   return msg;
 }

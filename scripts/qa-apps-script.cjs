@@ -380,6 +380,30 @@ ok('garantirAbas() cria OF_AJUSTES',
      ultima === gsCols.length, 'faixa=' + ultima + ' cols=' + gsCols.length);
 }
 
+// METAS (épico Metas e Reserva, H2): escrita pelo app, criada pelo script.
+// Mesmo contrato de duas pontas do OF_AJUSTES — e as colunas de mês como texto.
+{
+  ok('Apps Script conhece a aba METAS',
+     sandbox.ABA_METAS === 'METAS' && Array.isArray(sandbox.COLS_METAS));
+  const sheetsGs = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Sheets.gs'), 'utf8');
+  ok('garantirAbas() cria METAS', /function garantirAbas\(\)[\s\S]*?ABA_METAS/.test(sheetsGs));
+  ok('garantirAbas() força texto nas colunas de mês de METAS',
+     /aba\(ABA_METAS[\s\S]*?setNumberFormat\('@'\)/.test(sheetsGs));
+  const limpezaGs = fs.readFileSync(path.join(__dirname, '..', 'apps-script', 'Limpeza.gs'), 'utf8');
+  ok('METAS fica fora da limpeza de histórico (é configuração)', limpezaGs.indexOf('ABA_METAS') === -1);
+  const mMeta = appSrc.match(/function metaToRow\(m\)\{return\[([^\]]*)\]/);
+  const camposMeta = mMeta ? mMeta[1].split(',').length : 0;
+  ok('metaToRow(App.jsx) grava uma célula por coluna de COLS_METAS',
+     camposMeta === sandbox.COLS_METAS.length, 'app=' + camposMeta + ' gs=' + sandbox.COLS_METAS.length);
+  const mMetaOrdem = mMeta ? mMeta[1] : '';
+  ok('metaToRow segue a ordem tipo, chave, valor, mes_inicio, mes_fim, obs',
+     /m\.tipo[\s\S]*m\.chave[\s\S]*m\.valor[\s\S]*m\.mesInicio[\s\S]*m\.mesFim[\s\S]*m\.obs/.test(mMetaOrdem));
+  const fMeta = appSrc.match(/METAS!A2:([A-Z])/);
+  const ultMeta = fMeta ? fMeta[1].charCodeAt(0) - 64 : 0;
+  ok('faixa METAS!A2:' + (fMeta ? fMeta[1] : '?') + ' cobre as ' + sandbox.COLS_METAS.length + ' colunas',
+     ultMeta === sandbox.COLS_METAS.length);
+}
+
 // ── 9. Gerador de dados de exemplo ───────────────────────────────────────────
 console.log('\n=== 9. popularDadosExemplo (fixtures do Módulo 2) ===');
 const escritas = {};

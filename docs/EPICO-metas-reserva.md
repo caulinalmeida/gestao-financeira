@@ -36,7 +36,7 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | # | História | Status |
 |---|---|---|
 | H1 | Categoria em cada gasto | ✅ 18/12 |
-| H2 | Aba `METAS`: regra, tetos, fases do aporte, meta da reserva | ⏳ em andamento |
+| H2 | Aba `METAS`: regra, tetos, fases do aporte, meta da reserva | ✅ 18/12 (editor a simplificar) |
 | H3 | Cálculo do mês contra o plano | ⬜ |
 | H4 | Tela Metas | ⬜ |
 | H5 | Cofrinhos entrando pelo sync | ⬜ |
@@ -104,3 +104,7 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | 18/12/2026 | H1: a obs do usuário é o 3º critério, só quando a descrição não casa | Ela resolve o que tem nome opaco (`JIM.COM* TEAM NB` → "Consultoria academia"), sem deixar texto livre mudar o que a descrição já resolveu |
 | 18/12/2026 | H1: categorizar uma pendência na Config cria uma entrada de dicionário **só de categoria** | Ensinar a categoria não pode mexer em quem paga. Essas entradas ficam de fora da decisão de dono (`dictDeDono`) |
 | 18/12/2026 | H1: a cobertura é medida pelo valor, na parte do Caulin e com a base de cartão do checklist | É o valor que pesa na divisão do mês. A base igual à do checklist evita que as duas telas discordem |
+| 18/12/2026 | H2: na REGRA, NEC e DES são teto e INV é piso; a soma pode ficar abaixo de 100 | O plano depois da mudança tem ~10% de folga de propósito. Exigir 100 obrigaria a esconder a folga dentro de um balde |
+| 18/12/2026 | H2: vigência por "início mais recente vence"; o `mes_fim` é opcional | Mudar de fase vira uma linha nova, sem editar a anterior. O histórico de fases fica na própria aba |
+| 18/12/2026 | H2: o mês da mudança entrou como **2027-04**, provisório | As chaves estão previstas para fev–mar. Quando a data sair, basta trocar o "De" das linhas de abril |
+| 18/12/2026 | H2: a carga inicial foi feita pela API, com a aba recém-criada e vazia | O app só reescreve `METAS` quando a própria aba é editada nele. Com a aba vazia, não havia nada a atropelar |

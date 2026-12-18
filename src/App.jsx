@@ -377,6 +377,112 @@ function coberturaCategorias(linhas,dict){
   };
 }
 
+// ── Metas do orçamento (épico Metas e Reserva, H2) ───────────────────────────
+// Aba METAS: tipo | chave | valor | mes_inicio | mes_fim | obs. Escrita pelo app,
+// criada pelo garantirAbas(). NENHUM valor mora no código (repo público).
+//
+// Semântica da REGRA: NEC e DES são TETOS (no máximo X% da renda) e INV é PISO
+// (no mínimo X%). Por isso a soma não precisa dar 100 — o que sobra é folga.
+// Só soma acima de 100 é plano impossível.
+const TIPOS_META={
+  REGRA:{rotulo:"Regra do mês (%)",chaves:["NEC","DES","INV"]},
+  TETO:{rotulo:"Teto por categoria (R$)",chaves:null},   // chave = categoria
+  APORTE:{rotulo:"Aporte do mês (R$)",chaves:["MENSAL"]},
+  META:{rotulo:"Meta de saldo (R$)",chaves:["RESERVA"]},
+};
+
+/**
+ * Mês de uma célula de METAS, tolerante ao que o Sheets faz com data digitada à
+ * mão: "2027-04", "2027-04-01", "01/04/2027", "04/2027". Vazio é vazio (sem
+ * limite). O que não for reconhecido volta INTACTO, para avisosMetas() apontar
+ * — virar "" em silêncio transformaria um erro de digitação em "vale sempre".
+ */
+function parseMesMeta(v){
+  const s=String(v==null?"":v).trim();
+  if(!s) return "";
+  let m=s.match(/^(\d{4})-(\d{1,2})(?:-\d{1,2})?$/);
+  if(m) return mesValido(+m[1],+m[2])||s;
+  m=s.match(/^(?:\d{1,2}\/)?(\d{1,2})\/(\d{4})$/);
+  if(m) return mesValido(+m[2],+m[1])||s;
+  return s;
+}
+function mesValido(ano,mes){return mes>=1&&mes<=12&&ano>=2000?`${ano}-${String(mes).padStart(2,"0")}`:"";}
+const ehMesKey=s=>/^\d{4}-\d{2}$/.test(String(s||""));
+
+function rowToMeta(row){
+  return{
+    id:uid(),
+    tipo:String(row[0]||"").trim().toUpperCase(),
+    chave:String(row[1]||"").trim(),
+    valor:parseBRL(String(row[2]??"").replace("%","")),
+    mesInicio:parseMesMeta(row[3]),
+    mesFim:parseMesMeta(row[4]),
+    obs:String(row[5]||""),
+  };
+}
+function metaToRow(m){return[m.tipo,m.chave,String(Number(m.valor)||0),m.mesInicio||"",m.mesFim||"",m.obs||""];}
+
+/** A linha vale no mês? Vazio = sem limite daquele lado. Mês ilegível = não vale. */
+function metaValeEm(m,mesRef){
+  if(m.mesInicio&&!ehMesKey(m.mesInicio)) return false;
+  if(m.mesFim&&!ehMesKey(m.mesFim)) return false;
+  return(!m.mesInicio||m.mesInicio<=mesRef)&&(!m.mesFim||mesRef<=m.mesFim);
+}
+
+/**
+ * O plano em vigor num mês.
+ *
+ * Para cada tipo+chave vale a linha de `mes_inicio` MAIS RECENTE que já começou
+ * (e não terminou). É o que faz uma fase nova substituir a anterior sem
+ * precisar fechar a antiga: "APORTE 2.000 desde jan" e "APORTE 2.500 desde mar"
+ * dão 2.000 em fevereiro e 2.500 em março. Empate de início: vence a última
+ * linha da aba, que é a mais recente digitada.
+ */
+function metasVigentes(metas,mesRef){
+  const escolhida={};
+  (metas||[]).forEach(m=>{
+    if(!TIPOS_META[m.tipo]||!m.chave||!metaValeEm(m,mesRef)) return;
+    const k=m.tipo+"|"+m.chave;
+    const atual=escolhida[k];
+    if(!atual||(m.mesInicio||"")>=(atual.mesInicio||"")) escolhida[k]=m;
+  });
+  const out={regra:{},tetos:{},aporte:null,metas:{}};
+  Object.values(escolhida).forEach(m=>{
+    if(m.tipo==="REGRA") out.regra[m.chave]=m.valor;
+    else if(m.tipo==="TETO") out.tetos[m.chave]=m.valor;
+    else if(m.tipo==="APORTE") out.aporte={valor:m.valor,desde:m.mesInicio,ate:m.mesFim,obs:m.obs};
+    else if(m.tipo==="META") out.metas[m.chave]=m.valor;
+  });
+  return out;
+}
+
+/**
+ * O que está errado na aba, em português, para aparecer no editor. Não bloqueia
+ * nada: linha inválida simplesmente não entra no plano (metasVigentes a pula).
+ */
+function avisosMetas(metas){
+  const av=[];
+  (metas||[]).forEach((m,i)=>{
+    const n=`Linha ${i+1}`;
+    const tipo=TIPOS_META[m.tipo];
+    if(!tipo){ av.push(`${n}: tipo "${m.tipo||"(vazio)"}" não existe.`); return; }
+    if(tipo.chaves&&!tipo.chaves.includes(m.chave)) av.push(`${n}: ${m.tipo} aceita só ${tipo.chaves.join(", ")}.`);
+    if(m.tipo==="TETO"&&!CATEGORIAS[m.chave]) av.push(`${n}: categoria "${m.chave||"(vazia)"}" não existe.`);
+    if(m.mesInicio&&!ehMesKey(m.mesInicio)) av.push(`${n}: mês inicial "${m.mesInicio}" ilegível (use 2027-04).`);
+    if(m.mesFim&&!ehMesKey(m.mesFim)) av.push(`${n}: mês final "${m.mesFim}" ilegível (use 2027-04).`);
+    if(ehMesKey(m.mesInicio)&&ehMesKey(m.mesFim)&&m.mesFim<m.mesInicio) av.push(`${n}: termina antes de começar.`);
+    if(!(Number(m.valor)>0)) av.push(`${n}: valor precisa ser maior que zero.`);
+  });
+  // A regra só é checada nos meses em que ela muda — é onde um erro aparece.
+  const inicios=[...new Set((metas||[]).filter(m=>m.tipo==="REGRA"&&ehMesKey(m.mesInicio)).map(m=>m.mesInicio))].sort();
+  inicios.forEach(mes=>{
+    const r=metasVigentes(metas,mes).regra;
+    const soma=(r.NEC||0)+(r.DES||0)+(r.INV||0);
+    if(soma>100) av.push(`Regra a partir de ${mes}: ${soma}% passa de 100%.`);
+  });
+  return av;
+}
+
 // ── Open Finance ──────────────────────────────────────────────────────────────
 // Abas OF_* são escritas SÓ pelo Apps Script; o app apenas lê. As decisões do
 // usuário (dono, classificação, obs, ignorada) vivem em OF_AJUSTES, escrita SÓ
@@ -1911,7 +2017,149 @@ function CardCategorias({cobertura,mesRef,onCategorizar,isMobile}){
   );
 }
 
-function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertura,mesRef,onCategorizar}){
+const COLS_METAS=["Tipo","Chave","Valor","De","Até","Obs",""];
+const ACESSORES_METAS={
+  "Tipo":m=>m.tipo,"Chave":m=>m.chave,"Valor":m=>Number(m.valor)||0,
+  "De":m=>m.mesInicio,"Até":m=>m.mesFim,"Obs":m=>m.obs,
+};
+const ROTULO_CHAVE={NEC:"Necessidades (teto)",DES:"Desejos (teto)",INV:"Investimento (piso)",
+  MENSAL:"Todo mês",RESERVA:"Reserva de emergência"};
+
+/** O select de chave muda conforme o tipo: grupo, categoria ou chave fixa. */
+function ChaveMetaSelect({m,onChange,style}){
+  if(m.tipo==="TETO") return <CategoriaSelect value={m.chave} vazio="Categoria…" onChange={onChange} style={style}/>;
+  const chaves=TIPOS_META[m.tipo]?.chaves||[];
+  return(
+    <select value={m.chave} onChange={e=>onChange(e.target.value)} style={style}>
+      {!chaves.includes(m.chave)&&<option value={m.chave}>{m.chave||"—"}</option>}
+      {chaves.map(c=><option key={c} value={c}>{ROTULO_CHAVE[c]||c}</option>)}
+    </select>
+  );
+}
+
+/**
+ * Editor da aba METAS. Uma tabela só, de linhas tipo/chave/valor/vigência: é a
+ * forma que aguenta fases (a regra muda no mês da mudança, o aporte muda três
+ * vezes no ano) sem coluna nova. O resumo no topo traduz as linhas no plano que
+ * vale no mês selecionado — é ele que diz se a tabela está certa.
+ */
+function CardMetas({metas,onMetas,mesRef,isMobile}){
+  const [sort,toggleSort,definirSort]=useSort();
+  const vig=metasVigentes(metas,mesRef);
+  const avisos=avisosMetas(metas);
+  const visiveis=ordenarLinhas(metas,sort,ACESSORES_METAS);
+  const upd=(id,campo,v)=>onMetas(metas.map(m=>{
+    if(m.id!==id) return m;
+    const n={...m,[campo]:v};
+    // Trocar o tipo invalida a chave: começa pela primeira que o tipo aceita.
+    if(campo==="tipo") n.chave=TIPOS_META[v]?.chaves?.[0]||"";
+    return n;
+  }));
+  const rm=id=>onMetas(metas.filter(m=>m.id!==id));
+  const add=()=>onMetas([...metas,{id:uid(),tipo:"TETO",chave:"",valor:0,mesInicio:mesRef,mesFim:"",obs:""}]);
+  const r=vig.regra;
+  const somaTetos=Object.values(vig.tetos).reduce((s,v)=>s+v,0);
+
+  const campoTipo=(m,st)=>(
+    <select value={m.tipo} onChange={e=>upd(m.id,"tipo",e.target.value)} style={st}>
+      {!TIPOS_META[m.tipo]&&<option value={m.tipo}>{m.tipo||"—"}</option>}
+      {Object.entries(TIPOS_META).map(([k,t])=><option key={k} value={k}>{t.rotulo}</option>)}
+    </select>
+  );
+  const campoValor=(m,st)=>(
+    <input type="number" inputMode="decimal" min="0" step="any" value={m.valor||""}
+      onChange={e=>upd(m.id,"valor",parseFloat(e.target.value)||0)} style={st}/>
+  );
+  // type="month" devolve exatamente "2027-04" — o formato da chave de mês.
+  const campoMes=(m,campo,st)=>(
+    <input type="month" value={ehMesKey(m[campo])?m[campo]:""} title={m[campo]}
+      onChange={e=>upd(m.id,campo,e.target.value)} style={st}/>
+  );
+
+  return(
+    <div style={card}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",
+        gap:8,flexWrap:"wrap",marginBottom:4}}>
+        <SectionLabel>Metas do orçamento</SectionLabel>
+        <Btn active small onClick={add}>+ Linha</Btn>
+      </div>
+      <p style={{fontSize:"var(--fs-small)",color:C.textMuted,margin:"0 0 12px",lineHeight:1.6}}>
+        A regra do mês, os tetos por categoria, o aporte e a meta da reserva. Cada
+        linha vale de “De” até “Até”; sem “Até”, vale até outra linha da mesma
+        chave começar. É assim que o plano muda no mês da mudança sem apagar o antigo.
+      </p>
+
+      <div style={{background:C.surfaceAlt,borderRadius:10,padding:"10px 12px",marginBottom:12}}>
+        <div style={{fontSize:"var(--fs-micro)",color:C.textMuted,textTransform:"uppercase",
+          letterSpacing:"0.06em",marginBottom:4}}>Em vigor em {mesLabel(mesRef)}</div>
+        <div style={{fontSize:"var(--fs-body)",color:C.text,lineHeight:1.7,fontVariantNumeric:"tabular-nums"}}>
+          {r.NEC==null&&r.DES==null&&r.INV==null
+            ?<span style={{color:C.amber600}}>Sem regra para este mês.</span>
+            :<>Necessidades ≤ {r.NEC??"—"}% · Desejos ≤ {r.DES??"—"}% · Investimento ≥ {r.INV??"—"}%</>}
+          <br/>
+          Aporte: {vig.aporte?fmtBRL(vig.aporte.valor):"—"}
+          {" · "}Reserva: {vig.metas.RESERVA?fmtBRL(vig.metas.RESERVA):"—"}
+          {" · "}{Object.keys(vig.tetos).length} tetos ({fmtBRL(somaTetos)})
+        </div>
+      </div>
+
+      {avisos.length>0&&(
+        <div style={{border:`1px solid ${C.amber100}`,background:C.amber50,borderRadius:10,
+          padding:"8px 12px",marginBottom:12}}>
+          {avisos.map((a,i)=>(
+            <div key={i} style={{fontSize:"var(--fs-small)",color:C.amber600,lineHeight:1.6}}>⚠️ {a}</div>
+          ))}
+        </div>
+      )}
+
+      {metas.length===0
+        ?<EmptyState icon="🎯">Nenhuma meta ainda. Use “+ Linha”.</EmptyState>
+        :isMobile?(
+          <>
+            <BarraOrdenacao cols={COLS_METAS} sort={sort} definir={definirSort}/>
+            <div className="grid grid-cols-1 gap-2">
+              {visiveis.map(m=>(
+                <CardForm key={m.id} onRemover={()=>rm(m.id)}>
+                  <CampoCard label="Tipo" largo>{campoTipo(m,selM)}</CampoCard>
+                  <CampoCard label="Chave" largo>
+                    <ChaveMetaSelect m={m} onChange={v=>upd(m.id,"chave",v)} style={selM}/>
+                  </CampoCard>
+                  <CampoCard label={m.tipo==="REGRA"?"Valor (%)":"Valor (R$)"}>{campoValor(m,inpM)}</CampoCard>
+                  <CampoCard label="De">{campoMes(m,"mesInicio",inpM)}</CampoCard>
+                  <CampoCard label="Até">{campoMes(m,"mesFim",inpM)}</CampoCard>
+                  <CampoCard label="Obs" largo>
+                    <input value={m.obs||""} onChange={e=>upd(m.id,"obs",e.target.value)} style={inpM}/>
+                  </CampoCard>
+                </CardForm>
+              ))}
+            </div>
+          </>
+        ):<div style={{overflowX:"auto"}}>
+          <table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:760}}>
+            <Thead cols={COLS_METAS} sort={sort} toggle={toggleSort}/>
+            <tbody>{visiveis.map(m=>(
+              <tr key={m.id}>
+                <td style={{...td,minWidth:150}}>{campoTipo(m,{...sel,width:"100%"})}</td>
+                <td style={{...td,minWidth:150}}>
+                  <ChaveMetaSelect m={m} onChange={v=>upd(m.id,"chave",v)} style={{...sel,width:"100%"}}/>
+                </td>
+                <td style={{...td,minWidth:90}}>{campoValor(m,{...inp,width:"100%"})}</td>
+                <td style={{...td,minWidth:130}}>{campoMes(m,"mesInicio",{...inp,width:"100%"})}</td>
+                <td style={{...td,minWidth:130}}>{campoMes(m,"mesFim",{...inp,width:"100%"})}</td>
+                <td style={{...td,minWidth:100}}>
+                  <input value={m.obs||""} onChange={e=>upd(m.id,"obs",e.target.value)}
+                    style={{...inp,width:"100%"}}/>
+                </td>
+                <td style={td}><Btn danger small title="Remover" onClick={()=>rm(m.id)}>✕</Btn></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>}
+    </div>
+  );
+}
+
+function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertura,mesRef,onCategorizar,metas,onMetas}){
   const [nova,setNova]=useState("");
   const [filtroDict,setFiltroDict]=useState("");
   const [sort,toggleSort,definirSort]=useSort();
@@ -1936,6 +2184,8 @@ function PainelConfig({dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertur
 
   return(
     <div>
+      {metas&&<CardMetas metas={metas} onMetas={onMetas} mesRef={mesRef} isMobile={isMobile}/>}
+
       {cobertura&&<CardCategorias cobertura={cobertura} mesRef={mesRef}
         onCategorizar={onCategorizar} isMobile={isMobile}/>}
 
@@ -2289,6 +2539,8 @@ export default function App(){
   // Terceiros que usam o cartão. Cadastro reutilizável, para o mesmo nome
   // escrito de duas formas não virar duas pessoas nos totais.
   const [pessoas,setPessoas]=useState([]);
+  // Parâmetros do orçamento (aba METAS). Ver metasVigentes.
+  const [metas,setMetas]=useState([]);
   // `pago` é por mês: {"2026-08":{chave:true}}. Antes era um mapa plano em
   // memória, então sumia no F5 e vazava entre meses.
   const [pago,setPago]=useState({});
@@ -2369,6 +2621,14 @@ export default function App(){
     clearTimeout(pessoasTimer.current);
     pessoasTimer.current=setTimeout(()=>{
       gravarSimples("PESSOAS!A2:A","PESSOAS!A2",lista.map(n=>[n]),"pessoas");
+    },1200);
+  },[gravarSimples]);
+
+  const metasTimer=useRef(null);
+  const syncMetas=useCallback(lista=>{
+    clearTimeout(metasTimer.current);
+    metasTimer.current=setTimeout(()=>{
+      gravarSimples("METAS!A2:F","METAS!A2",lista.map(metaToRow),"metas");
     },1200);
   },[gravarSimples]);
 
@@ -2501,7 +2761,7 @@ export default function App(){
       // não tem essas abas, e o app segue funcionando com os dados legados.
       // Uma aba por vez: com Promise.all, uma única aba faltando derrubaria a
       // leitura inteira e o Open Finance sumiria da tela sem erro visível.
-      let ofTx=[],ofCards=[],ofBills=[],ofAdj={},ofSt={},listaPessoas=[],mapaPago={};
+      let ofTx=[],ofCards=[],ofBills=[],ofAdj={},ofSt={},listaPessoas=[],mapaPago={},listaMetas=[];
       const lerAba=async(faixa,fn)=>{
         try{ return fn(await sheetsGet(faixa)); }
         catch(e){ console.warn(`Aba ${faixa.split("!")[0]} ausente ou ilegível.`,e); }
@@ -2521,6 +2781,7 @@ export default function App(){
           if(!m||!k) return;
           if(!mapaPago[m]) mapaPago[m]={};
           mapaPago[m][k]=true;});}),
+        lerAba("METAS!A2:F",        rows=>{listaMetas=rows.filter(r=>r[0]).map(rowToMeta);}),
       ]);
       setOfTransacoes(ofTx);
       setOfCartoes(ofCards);
@@ -2529,6 +2790,7 @@ export default function App(){
       setOfStatus(ofSt);
       setPessoas(listaPessoas);
       setPago(mapaPago);
+      setMetas(listaMetas);
 
       const mesesOF=new Set(ofTx.map(t=>t.mesRef).filter(Boolean));
       const allMeses=new Set([...Object.keys(byMesRD),...Object.keys(byMesInv),
@@ -2869,6 +3131,7 @@ export default function App(){
 
   const salvarDict=nd=>{setDict(nd);syncAll(dadosMes,nd,"dict");};
   const salvarPessoas=lista=>{setPessoas(lista);syncPessoas(lista);};
+  const salvarMetas=lista=>{setMetas(lista);syncMetas(lista);};
 
   // ── Tela de login ─────────────────────────────────────────────────────────
   if(authStatus!=="ok"){
@@ -3334,7 +3597,8 @@ export default function App(){
           <PainelConfig dict={dict} onDict={salvarDict}
             pessoas={pessoas} onPessoas={salvarPessoas}
             usoDoDict={usoDoDict} isMobile={isMobile}
-            cobertura={cobertura} mesRef={mesRef} onCategorizar={categorizar}/>
+            cobertura={cobertura} mesRef={mesRef} onCategorizar={categorizar}
+            metas={metas} onMetas={salvarMetas}/>
         )}
 
         {/* CHECKLIST */}

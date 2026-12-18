@@ -57,6 +57,10 @@ const alvos = [
   'function dictToRow(', 'function rowToDict(', 'function dictDeDono(',
   'const CATEGORIAS=', 'function regrasCategoria(', 'function categoriaPorRegra(',
   'function categoriaDe(', 'function coberturaCategorias(',
+  // H2 (aba METAS)
+  'function uid(', 'const TIPOS_META=', 'function parseMesMeta(', 'function mesValido(',
+  'function rowToMeta(', 'function metaToRow(', 'function metaValeEm(',
+  'function metasVigentes(', 'function avisosMetas(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -70,9 +74,10 @@ const linhas = [
   extrairLinha('const chaveAjuste='),
   extrairLinha('const CASAL ='),
   extrairLinha('const DIVIDIDO ='),
+  extrairLinha('const ehMesKey='),
 ].filter(Boolean);
 ok('todas as funções alvo foram encontradas', faltou.length === 0, faltou.join(', '));
-ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO encontradas', linhas.length === 5);
+ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey encontradas', linhas.length === 6);
 
 const ctx = {};
 vm.createContext(ctx);
@@ -668,6 +673,7 @@ console.log('\n=== 14c. COLS_* × ACESSORES_* ===');
     ['COLS_INVEST', 'ACESSORES_INVEST'],
     ['COLS_PARC_MES', 'ACESSORES_PARC_MES'],
     ['COLS_COMPRAS', 'ACESSORES_COMPRAS'],
+    ['COLS_METAS', 'ACESSORES_METAS'],
   ];
 
   const ctx2 = {};
@@ -1074,6 +1080,80 @@ console.log('\n=== 20. Categorias: regra, dicionário, cobertura ===');
   eq('cobertura: pendência agrupada por descrição', cob.semCategoria,
      [{ texto: 'JIM.COM* TEAM NB', valor: 100, n: 2 }]);
   eq('mês vazio conta como 100% (nada a categorizar)', ctx.coberturaCategorias([], []).pct, 1);
+}
+
+// ── 21. Metas do orçamento (épico Metas e Reserva, H2) ──────────────────────
+// Valores de fixture, redondos e inventados: o plano real mora só na planilha.
+console.log('\n=== 21. METAS: leitura, vigência das fases, avisos ===');
+{
+  const pm = ctx.parseMesMeta;
+  eq('mês no formato da chave passa direto', pm('2027-04'), '2027-04');
+  eq('mês sem zero à esquerda', pm('2027-4'), '2027-04');
+  eq('data ISO vira mês', pm('2027-04-01'), '2027-04');
+  eq('data que o Sheets formatou (dd/mm/aaaa) vira mês', pm('01/04/2027'), '2027-04');
+  eq('mm/aaaa vira mês', pm('04/2027'), '2027-04');
+  eq('vazio continua vazio (sem limite)', pm(''), '');
+  eq('texto ilegível volta intacto, para o aviso apontar', pm('abril'), 'abril');
+  eq('mês 13 não é aceito', pm('2027-13'), '2027-13');
+
+  const lida = ctx.rowToMeta(['regra', 'NEC', '40%', '2027-01', '', 'obs']);
+  eq('rowToMeta normaliza tipo e tira o %', [lida.tipo, lida.chave, lida.valor, lida.mesInicio, lida.mesFim],
+     ['REGRA', 'NEC', 40, '2027-01', '']);
+  eq('rowToMeta lê valor no formato BR', ctx.rowToMeta(['TETO', 'Mercado', '600,50']).valor, 600.5);
+  eq('metaToRow grava as 6 colunas, valor como texto',
+     ctx.metaToRow({ tipo: 'TETO', chave: 'Mercado', valor: 600, mesInicio: '2027-01', mesFim: '', obs: 'x' }),
+     ['TETO', 'Mercado', '600', '2027-01', '', 'x']);
+
+  const L = (tipo, chave, valor, mesInicio, mesFim) => ({ tipo, chave, valor, mesInicio: mesInicio || '', mesFim: mesFim || '', obs: '' });
+  const plano = [
+    L('REGRA', 'NEC', 40, '2027-01'), L('REGRA', 'DES', 30, '2027-01'), L('REGRA', 'INV', 30, '2027-01'),
+    L('REGRA', 'NEC', 50, '2027-04'), L('REGRA', 'DES', 25, '2027-04'), L('REGRA', 'INV', 15, '2027-04'),
+    L('APORTE', 'MENSAL', 1000, '2027-01'), L('APORTE', 'MENSAL', 1500, '2027-03'), L('APORTE', 'MENSAL', 500, '2027-04'),
+    L('TETO', 'Mercado', 600, '2027-01'),
+    L('TETO', 'Moradia', 1000, '2027-01', '2027-03'), L('TETO', 'Moradia', 2000, '2027-04'),
+    L('META', 'RESERVA', 20000),
+  ];
+  const V = mes => ctx.metasVigentes(plano, mes);
+  eq('fev: a regra da fase 1', V('2027-02').regra, { NEC: 40, DES: 30, INV: 30 });
+  eq('fev: aporte da fase 1', V('2027-02').aporte.valor, 1000);
+  eq('mar: a fase nova do aporte substitui a anterior sem fechá-la', V('2027-03').aporte.valor, 1500);
+  eq('mar: ainda na regra antiga', V('2027-03').regra.NEC, 40);
+  eq('abr (mês da mudança): a regra troca', V('2027-04').regra, { NEC: 50, DES: 25, INV: 15 });
+  eq('abr: o aporte cai', V('2027-04').aporte.valor, 500);
+  eq('abr: o teto de Moradia troca (o antigo tinha "Até")', V('2027-04').tetos.Moradia, 2000);
+  eq('abr: o teto que não mudou continua', V('2027-04').tetos.Mercado, 600);
+  eq('antes de tudo começar: sem regra', V('2026-12').regra, {});
+  eq('antes de tudo começar: sem aporte', V('2026-12').aporte, null);
+  eq('linha sem vigência vale sempre', V('2026-12').metas.RESERVA, 20000);
+
+  const sujos = [
+    L('REGRA', 'NEC', 40, '2027-01'), L('XPTO', 'NEC', 99, '2027-01'),
+    L('REGRA', 'DES', 30, 'abril'),
+  ];
+  eq('tipo inexistente e mês ilegível ficam fora do plano', ctx.metasVigentes(sujos, '2027-05').regra, { NEC: 40 });
+  const empate = [L('APORTE', 'MENSAL', 100, '2027-01'), L('APORTE', 'MENSAL', 200, '2027-01')];
+  eq('empate de início: vence a última linha', ctx.metasVigentes(empate, '2027-01').aporte.valor, 200);
+
+  eq('plano coerente não gera aviso', ctx.avisosMetas(plano), []);
+  const ruins = ctx.avisosMetas([
+    L('XPTO', 'NEC', 1, '2027-01'),
+    L('TETO', 'Categoria Inventada', 100, '2027-01'),
+    L('REGRA', 'ABC', 10, '2027-01'),
+    L('APORTE', 'MENSAL', 100, 'abril'),
+    L('APORTE', 'MENSAL', 100, '2027-05', '2027-02'),
+    L('META', 'RESERVA', 0),
+    L('REGRA', 'NEC', 60, '2027-06'), L('REGRA', 'DES', 30, '2027-06'), L('REGRA', 'INV', 20, '2027-06'),
+  ]);
+  const tem = trecho => ruins.some(a => a.indexOf(trecho) >= 0);
+  ok('aviso: tipo inexistente', tem('tipo "XPTO"'), ruins.join(' | '));
+  ok('aviso: categoria inexistente no teto', tem('categoria "Categoria Inventada"'), ruins.join(' | '));
+  ok('aviso: chave inválida para o tipo', tem('REGRA aceita só'), ruins.join(' | '));
+  ok('aviso: mês ilegível', tem('"abril" ilegível'), ruins.join(' | '));
+  ok('aviso: termina antes de começar', tem('termina antes'), ruins.join(' | '));
+  ok('aviso: valor zero', tem('maior que zero'), ruins.join(' | '));
+  ok('aviso: regra acima de 100%', tem('110% passa de 100%'), ruins.join(' | '));
+  eq('soma abaixo de 100 é folga, não erro',
+     ctx.avisosMetas([L('REGRA', 'NEC', 50, '2027-01'), L('REGRA', 'DES', 25, '2027-01'), L('REGRA', 'INV', 15, '2027-01')]), []);
 }
 
 console.log('\n' + '='.repeat(52));
