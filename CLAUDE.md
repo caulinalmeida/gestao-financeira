@@ -310,6 +310,21 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 - **Os valores moram SÓ aqui**, nunca no código, porque o repositório é público. Editar pela Config do app. Editar direto na planilha só com o app fechado e F5 depois, porque o app reescreve a aba inteira na próxima edição.
 - Fica **fora** da limpeza de histórico (`Limpeza.gs`): é configuração, não dado do mês.
 
+### O mês contra o plano (`calcMetas`)
+- Função pura que recebe **a pessoa** e as linhas do mês. Não conhece nome nem fase de vida: regra,
+  tetos e aporte vêm de `metasVigentes()`. Plano novo é uma linha nova na aba `METAS`, nunca código novo.
+- **Renda = parte da pessoa nas linhas `RENDA`**, pelo `valorDe()`. A devolução da Luanna ("Parte
+  Luanna") está no nome dela e cai fora sozinha. Não filtrar por descrição.
+- O cartão é a **mesma base do checklist** (`ofParaChecklist + manual + faturaLegado`). Pagamento e
+  ignorada ficam fora (também por defesa dentro da função), estorno abate da própria categoria, e
+  linha sem dono vira `semDono` para a tela avisar.
+- `SENTIDO_GRUPO`: NEC e DES são teto, INV é piso.
+- A **cobertura de categorias sai das linhas do `calcMetas`**: uma conta só, para Config e Metas não
+  divergirem.
+- **Armadilha do QA:** `extrair()` toma o primeiro `{` depois da assinatura como início do corpo.
+  Função com parâmetro desestruturado (`f({a,b}){`) é cortada no meio, e o QA quebra com
+  `Unexpected end of input`. Desestruture dentro do corpo.
+
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms
 - Ambos fazem **clear + append completo** das abas relevantes — apagam tudo e reescrevem do zero, iterando por todos os meses em memória. Intencional pela simplicidade; pode ficar lento com muito histórico (ok até uns 2-3 anos, considerar otimizar depois)

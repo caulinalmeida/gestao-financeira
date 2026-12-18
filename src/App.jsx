@@ -483,6 +483,97 @@ function avisosMetas(metas){
   return av;
 }
 
+// ── O mês contra o plano (épico Metas e Reserva, H3) ─────────────────────────
+// Na regra, necessidade e desejo são TETO e investimento é PISO. É o sentido do
+// grupo, não uma fase do plano: vale para qualquer regra que a aba METAS tiver.
+const SENTIDO_GRUPO={NEC:"teto",DES:"teto",INV:"piso"};
+
+/**
+ * O mês de UMA pessoa contra o plano vigente naquele mês. Pura: recebe as
+ * linhas do mês e devolve números — a tela só desenha.
+ *
+ *   contas  — RENDA_DESPESAS do mês (RENDA e INVESTIMENTO inclusive)
+ *   invest  — aba INVESTIMENTOS do mês
+ *   cartao  — a MESMA base do checklist: Open Finance (fechada, ou a aberta se o
+ *             mês ainda não fechou) + manuais + legado. Pagamento de fatura já
+ *             vem fora e estorno vem negativo, abatendo da própria categoria.
+ *
+ * Tudo entra pela parte da pessoa (`valorDe`), inclusive a renda. Por isso o
+ * que outra pessoa devolve — lançado como RENDA no nome dela — não infla a
+ * renda de ninguém, e nenhum nome precisa estar escrito aqui.
+ *
+ * Nada aqui conhece a fase de vida: regra, tetos e aporte vêm de
+ * metasVigentes(), e trocar de plano é só uma linha nova na aba METAS.
+ */
+function calcMetas(entrada){
+  const{contas,invest,cartao,dict,metas,mesRef,pessoa}=entrada;
+  const num=v=>typeof v==="number"?v:parseBRL(v);
+  const linhas=[];
+  let renda=0,semDono=0;
+  const add=(origem,texto,extra,valor,dono,forcada)=>{
+    const v=valorDe(num(valor),dono,pessoa);
+    if(!v) return;
+    const c=forcada?{categoria:forcada,fonte:"aba"}:categoriaDe(texto,dict,extra);
+    linhas.push({origem,texto:String(texto||""),valor:v,categoria:c.categoria,fonte:c.fonte,
+      grupo:CATEGORIAS[c.categoria]||""});
+  };
+  (contas||[]).forEach(r=>{
+    if(r.tipo==="RENDA"){ renda+=valorDe(num(r.valor),r.dono,pessoa); return; }
+    // O que a aba diz que é investimento é investimento, diga o texto o que disser.
+    add("CONTA",r.transacao,r.obs,r.valor,r.dono,r.tipo==="INVESTIMENTO"?"Investimento":"");
+  });
+  (invest||[]).forEach(r=>add("INVEST",r.descricao,r.obs,r.valor,r.dono,"Investimento"));
+  (cartao||[]).forEach(r=>{
+    // Defensivo: a base do checklist já vem sem eles, mas a conta não pode
+    // depender disso — pagamento de fatura dentro do total já custou caro.
+    if(r.ignorada||r.natureza==="PAGAMENTO") return;
+    // Sem dono não é de ninguém, como no checklist. Conta para a tela avisar.
+    if(!r.dono){ semDono+=num(r.valor); return; }
+    add("CARTAO",r.nome,r.obs,r.valor,r.dono,"");
+  });
+
+  const vig=metasVigentes(metas,mesRef);
+  const porCat={};
+  linhas.forEach(l=>{
+    const k=l.categoria;
+    if(!porCat[k]) porCat[k]={categoria:k,grupo:l.grupo,valor:0,n:0};
+    porCat[k].valor+=l.valor; porCat[k].n++;
+  });
+  // Categoria com teto aparece mesmo sem gasto: "R$ 0 de 700" também informa.
+  Object.keys(vig.tetos).forEach(c=>{
+    if(CATEGORIAS[c]&&!porCat[c]) porCat[c]={categoria:c,grupo:CATEGORIAS[c],valor:0,n:0};
+  });
+  const ordemGrupo=Object.keys(GRUPOS);
+  const categorias=Object.values(porCat).filter(c=>c.categoria).map(c=>{
+    const teto=vig.tetos[c.categoria]??null;
+    return{...c,teto,usoTeto:teto?c.valor/teto:null,estourou:teto!=null&&c.valor>teto+0.005};
+  }).sort((a,b)=>ordemGrupo.indexOf(a.grupo)-ordemGrupo.indexOf(b.grupo)||b.valor-a.valor);
+
+  const total=linhas.reduce((a,l)=>a+l.valor,0);
+  const grupos={};
+  ordemGrupo.forEach(g=>{
+    const valor=categorias.filter(c=>c.grupo===g).reduce((a,c)=>a+c.valor,0);
+    const meta=vig.regra[g]??null;
+    const sentido=SENTIDO_GRUPO[g];
+    const pct=renda>0?valor/renda*100:null;
+    const ok=meta==null||pct==null?null:sentido==="teto"?pct<=meta+1e-9:pct>=meta-1e-9;
+    grupos[g]={valor,pct,meta,sentido,ok,limite:meta!=null&&renda>0?renda*meta/100:null};
+  });
+  const semCategoria=linhas.filter(l=>!l.categoria);
+  const aporte=vig.aporte?{
+    planejado:vig.aporte.valor,desde:vig.aporte.desde,
+    realizado:grupos.INV.valor,feito:grupos.INV.valor>=vig.aporte.valor-0.005,
+  }:null;
+  return{
+    renda,total,sobra:renda-total,linhas,categorias,grupos,aporte,
+    semCategoria:{valor:semCategoria.reduce((a,l)=>a+l.valor,0),n:semCategoria.length,linhas:semCategoria},
+    estouros:categorias.filter(c=>c.estourou),
+    semDono,
+    metaReserva:vig.metas.RESERVA??null,
+    temPlano:Object.keys(vig.regra).length>0,
+  };
+}
+
 // ── Open Finance ──────────────────────────────────────────────────────────────
 // Abas OF_* são escritas SÓ pelo Apps Script; o app apenas lê. As decisões do
 // usuário (dono, classificação, obs, ignorada) vivem em OF_AJUSTES, escrita SÓ
@@ -3105,19 +3196,15 @@ export default function App(){
     if(hit) usoDoDict[hit.key]=(usoDoDict[hit.key]||0)+1;
   });
 
-  // Quanto do mês tem categoria (H1 do épico Metas e Reserva). Na parte do
-  // Caulin — a tela Metas é só dele — e com a MESMA base de cartão do
-  // checklist, para os números das duas telas não divergirem depois.
+  // O mês contra o plano (H3) e quanto dele tem categoria (H1). Na parte do
+  // Caulin — a tela Metas é dele — e com a MESMA base de cartão do checklist,
+  // para os números das telas não divergirem. A cobertura sai das linhas do
+  // próprio cálculo: são uma conta só, não duas que poderiam discordar.
   const EU=CASAL[0];
-  const linhasCategoria=[
-    ...contas.filter(r=>r.tipo!=="RENDA")
-      .map(r=>({texto:r.transacao,extra:r.obs,valor:valorDe(parseBRL(r.valor),r.dono,EU)})),
-    ...invest.map(r=>({texto:r.descricao,extra:r.obs,categoria:"Investimento",
-      valor:valorDe(parseBRL(r.valor),r.dono,EU)})),
-    ...[...fatura,...manual].map(r=>({texto:r.nome,extra:r.obs,valor:valorDe(parseBRL(r.valor),r.dono,EU)})),
-    ...ofParaChecklist.map(t=>({texto:t.nome,extra:t.obs,valor:valorDe(t.valor,t.dono,EU)})),
-  ];
-  const cobertura=coberturaCategorias(linhasCategoria,dict);
+  const mesPlano=calcMetas({contas,invest,cartao:[...ofParaChecklist,...manual,...faturaLegado],
+    dict,metas,mesRef,pessoa:EU});
+  const cobertura=coberturaCategorias(
+    mesPlano.linhas.map(l=>({texto:l.texto,valor:l.valor,categoria:l.categoria})),dict);
   // Ensinar só a categoria: entrada sem dono, que não interfere em quem paga.
   const categorizar=(texto,categoria)=>{
     const key=normalize(texto).substring(0,25);

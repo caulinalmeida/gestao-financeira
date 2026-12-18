@@ -61,6 +61,8 @@ const alvos = [
   'function uid(', 'const TIPOS_META=', 'function parseMesMeta(', 'function mesValido(',
   'function rowToMeta(', 'function metaToRow(', 'function metaValeEm(',
   'function metasVigentes(', 'function avisosMetas(',
+  // H3 (o mês contra o plano)
+  'function calcMetas(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -75,9 +77,11 @@ const linhas = [
   extrairLinha('const CASAL ='),
   extrairLinha('const DIVIDIDO ='),
   extrairLinha('const ehMesKey='),
+  extrairLinha('const GRUPOS='),
+  extrairLinha('const SENTIDO_GRUPO='),
 ].filter(Boolean);
 ok('todas as funções alvo foram encontradas', faltou.length === 0, faltou.join(', '));
-ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey encontradas', linhas.length === 6);
+ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 8);
 
 const ctx = {};
 vm.createContext(ctx);
@@ -1154,6 +1158,99 @@ console.log('\n=== 21. METAS: leitura, vigência das fases, avisos ===');
   ok('aviso: regra acima de 100%', tem('110% passa de 100%'), ruins.join(' | '));
   eq('soma abaixo de 100 é folga, não erro',
      ctx.avisosMetas([L('REGRA', 'NEC', 50, '2027-01'), L('REGRA', 'DES', 25, '2027-01'), L('REGRA', 'INV', 15, '2027-01')]), []);
+}
+
+// ── 22. O mês contra o plano (épico Metas e Reserva, H3) ─────────────────────
+// Mês inventado, conferido à mão. Valores redondos de fixture: o plano real mora
+// só na planilha. Pessoa = Caulin; a função não sabe nome nenhum.
+console.log('\n=== 22. calcMetas: o mês contra o plano ===');
+{
+  let n = 0;
+  const M = (tipo, chave, valor, ini) => ({ id: 'm' + (++n), tipo, chave, valor, mesInicio: ini, mesFim: '', obs: '' });
+  const metas = [
+    M('REGRA', 'NEC', 50, '2027-01'), M('REGRA', 'DES', 30, '2027-01'), M('REGRA', 'INV', 20, '2027-01'),
+    M('TETO', 'Mercado', 300, '2027-01'), M('TETO', 'Comer fora', 100, '2027-01'), M('TETO', 'Assinaturas', 50, '2027-01'),
+    M('APORTE', 'MENSAL', 1000, '2027-01'), M('META', 'RESERVA', 20000, '2027-01'),
+    // Plano seguinte: só uma linha nova com início posterior.
+    M('REGRA', 'NEC', 60, '2027-04'), M('REGRA', 'DES', 25, '2027-04'), M('REGRA', 'INV', 10, '2027-04'),
+  ];
+  const C = (transacao, valor, dono, tipo, obs) => ({ transacao, valor, dono, tipo: tipo || 'DESPESA', obs: obs || '' });
+  const contas = [
+    C('Salário A', '6000', 'Caulin', 'RENDA'),
+    C('Salário B', '4000', 'Caulin', 'RENDA'),
+    C('Parte Luanna', '3000', 'Luanna', 'RENDA'),               // devolução: não é renda dele
+    C('Aluguel', '2000', 'Dividido', 'DESPESA FIXA'),            // Moradia 1000
+    C('Conta de Luz', '200', 'Dividido', 'DESPESA FIXA', 'ENEL'), // Contas da casa 100
+    C('Ajuda de Custo Goretti', '300', 'Dividido', 'DESPESA FIXA'), // Família 150
+    C('Envelope C6', '700', 'Caulin', 'DESPESA FIXA'),           // Dia a dia 700 (DES, apesar de fixa)
+    C('Caixa JBL', '195,31', 'Luanna'),                           // só dela: fora
+    C('Tesouro', '500', 'Caulin', 'INVESTIMENTO'),                // Investimento 500 (pela aba)
+    C('Coisa estranha', '50', 'Caulin', 'DESPESA', 'presente'),   // Compras 50, pela obs
+    C('XPTO sem nome', '40', 'Caulin'),                           // sem categoria
+  ];
+  const invest = [{ descricao: 'Reserva', valor: '600', dono: 'Caulin', obs: '' }]; // Investimento 600
+  const T = (nome, valor, dono, extra) => Object.assign({ nome, valor, dono, obs: '', natureza: 'COMPRA', ignorada: false }, extra || {});
+  const cartao = [
+    T('SUPERMERCADO BERGAMIN', 400, 'Dividido'),                  // Mercado 200
+    T('IFOOD *LANCHE', 150, 'Caulin'),                            // Comer fora 150
+    T('IFOOD *LANCHE', -30, 'Caulin', { natureza: 'ESTORNO' }),   // abate: Comer fora 120
+    T('PAGAMENTO FATURA', 5000, 'Caulin', { natureza: 'PAGAMENTO' }), // fora
+    T('AMAZON', 90, 'Caulin', { ignorada: true }),                // fora
+    T('SHOPEE', 80, ''),                                          // sem dono: fora, mas contado
+    T('SHEIN', 60, 'Luanna'),                                     // só dela: fora
+    T('POSTO SHELL', 120, 'Caulin+Rafael'),                       // Combustível 60
+  ];
+  const base = { contas, invest, cartao, dict: [], metas, mesRef: '2027-02', pessoa: 'Caulin' };
+  const r = ctx.calcMetas(base);
+  const cat = nome => (r.categorias.find(c => c.categoria === nome) || {}).valor;
+  const perto = (a, b) => Math.abs(a - b) < 0.005;
+
+  eq('renda = só a parte dele nas linhas RENDA (devolução fora)', r.renda, 10000);
+  eq('Moradia: aluguel dividido entra pela metade', cat('Moradia'), 1000);
+  eq('Contas da casa', cat('Contas da casa'), 100);
+  eq('Família', cat('Família'), 150);
+  eq('Mercado do cartão, dividido', cat('Mercado'), 200);
+  eq('Combustível rateado com terceiro: ÷2', cat('Combustível'), 60);
+  eq('estorno abate da própria categoria', cat('Comer fora'), 120);
+  eq('despesa fixa pode ser desejo: o grupo sai da categoria', [cat('Dia a dia (C6)'), r.categorias.find(c => c.categoria === 'Dia a dia (C6)').grupo], [700, 'DES']);
+  eq('categoria pela obs quando a descrição não diz nada', cat('Compras'), 50);
+  eq('investimento: o da aba e o tipo INVESTIMENTO das contas', cat('Investimento'), 1100);
+  ok('pagamento de fatura fica fora', !r.linhas.some(l => l.texto === 'PAGAMENTO FATURA'));
+  ok('transação ignorada fica fora', !r.linhas.some(l => l.texto === 'AMAZON'));
+  ok('lançamento só de outra pessoa fica fora', !r.linhas.some(l => l.texto === 'SHEIN' || l.texto === 'Caixa JBL'));
+  eq('cartão sem dono é contado à parte, para avisar', r.semDono, 80);
+  eq('sem categoria', [r.semCategoria.valor, r.semCategoria.n], [40, 1]);
+
+  eq('grupos', [r.grupos.NEC.valor, r.grupos.DES.valor, r.grupos.INV.valor], [1510, 870, 1100]);
+  eq('total', r.total, 3520);
+  ok('categorias + sem categoria fecham o total',
+     perto(r.categorias.reduce((a, c) => a + c.valor, 0) + r.semCategoria.valor, r.total));
+  ok('grupos + sem categoria fecham o total',
+     perto(r.grupos.NEC.valor + r.grupos.DES.valor + r.grupos.INV.valor + r.semCategoria.valor, r.total));
+  eq('sobra = renda − total', r.sobra, 6480);
+  ok('percentual sobre a renda', perto(r.grupos.NEC.pct, 15.1) && perto(r.grupos.DES.pct, 8.7) && perto(r.grupos.INV.pct, 11));
+  eq('necessidade abaixo do teto está ok', [r.grupos.NEC.sentido, r.grupos.NEC.ok], ['teto', true]);
+  eq('investimento abaixo do piso NÃO está ok', [r.grupos.INV.sentido, r.grupos.INV.ok], ['piso', false]);
+  eq('limite em reais do grupo', r.grupos.NEC.limite, 5000);
+  eq('estouro de teto', r.estouros.map(c => c.categoria), ['Comer fora']);
+  eq('categoria com teto e sem gasto aparece com zero', [cat('Assinaturas'), r.categorias.find(c => c.categoria === 'Assinaturas').teto], [0, 50]);
+  eq('uso do teto', r.categorias.find(c => c.categoria === 'Mercado').usoTeto, 200 / 300);
+  eq('aporte do mês: planejado × realizado', r.aporte, { planejado: 1000, desde: '2027-01', realizado: 1100, feito: true });
+  eq('meta da reserva vigente', r.metaReserva, 20000);
+  eq('categorias em ordem de grupo (NEC, DES, INV)', [...new Set(r.categorias.map(c => c.grupo))], ['NEC', 'DES', 'INV']);
+
+  const abril = ctx.calcMetas(Object.assign({}, base, { mesRef: '2027-04' }));
+  eq('plano novo vale pela vigência, sem código novo', [abril.grupos.NEC.meta, abril.grupos.INV.meta, abril.grupos.INV.ok], [60, 10, true]);
+
+  const comDict = ctx.calcMetas(Object.assign({}, base, { dict: [{ key: 'XPTO', dono: '', categoria: 'Viagem e lazer' }] }));
+  eq('dicionário categoriza o que a regra não pegou', [comDict.semCategoria.valor, comDict.categorias.find(c => c.categoria === 'Viagem e lazer').valor], [0, 40]);
+
+  const semPlano = ctx.calcMetas(Object.assign({}, base, { metas: [] }));
+  eq('sem plano: nada a julgar, mas os números existem', [semPlano.temPlano, semPlano.grupos.NEC.ok, semPlano.aporte, semPlano.total], [false, null, null, 3520]);
+  const semRenda = ctx.calcMetas(Object.assign({}, base, { contas: contas.filter(c => c.tipo !== 'RENDA') }));
+  eq('sem renda: percentual fica indefinido, não infinito', [semRenda.grupos.NEC.pct, semRenda.grupos.NEC.ok], [null, null]);
+  const outra = ctx.calcMetas(Object.assign({}, base, { pessoa: 'Luanna' }));
+  eq('a mesma função serve para outra pessoa', [outra.renda, outra.grupos.NEC.valor], [3000, 1000 + 100 + 150 + 200]);
 }
 
 console.log('\n' + '='.repeat(52));

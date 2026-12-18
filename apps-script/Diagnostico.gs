@@ -430,3 +430,24 @@ function testarInvestimentos() {
 
   return log.join('\n');
 }
+
+/**
+ * As abas que o app lê, em JSON, do jeito que o app as recebe (valor
+ * FORMATADO, como a API do Sheets devolve). Serve para rodar uma função pura do
+ * app contra os dados reais, fora do navegador:
+ *
+ *   clasp run exportarAbasDoApp > <arquivo fora do repositório>
+ *
+ * Só leitura. O arquivo gerado tem valores reais: nunca dentro do repo.
+ */
+function exportarAbasDoApp() {
+  var ss = SpreadsheetApp.getActive();
+  var abas = ['RENDA_DESPESAS', 'CARTAO_CREDITO', 'INVESTIMENTOS', 'DICIONARIO',
+              'OF_TRANSACOES', 'OF_CARTOES', 'OF_FATURAS', 'OF_AJUSTES', 'METAS'];
+  var out = {};
+  abas.forEach(function (n) {
+    var a = ss.getSheetByName(n);
+    out[n] = a ? a.getDataRange().getDisplayValues().slice(1) : [];
+  });
+  return JSON.stringify(out);
+}

@@ -36,9 +36,10 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | # | História | Status |
 |---|---|---|
 | H1 | Categoria em cada gasto | ✅ 18/12 |
-| H2 | Aba `METAS`: regra, tetos, fases do aporte, meta da reserva | ✅ 18/12 (editor a simplificar) |
-| H3 | Cálculo do mês contra o plano | ⬜ |
-| H4 | Tela Metas | ⬜ |
+| H2 | Aba `METAS`: regra, tetos, fases do aporte, meta da reserva | ✅ 18/12 |
+| H2.1 | Editor de metas por fase (lado a lado) | ❌ descartada, vai para o E2 |
+| H3 | Cálculo do mês contra o plano | ✅ 18/12 |
+| H4 | Tela Metas | ⏸ depois do E2 (análise 360) |
 | H5 | Cofrinhos entrando pelo sync | ⬜ |
 | H6 | Caixas e progresso da reserva | ⬜ |
 | — | Encerramento: `CLAUDE.md`, backlog, memória | ⬜ |
@@ -63,14 +64,28 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 - Um editor simples na Config. A carga inicial é feita pelo app, ou pela API com o app fechado.
 - **Aceite:** testes de vigência e da troca de fase no mês da mudança.
 
+### H2.1: Editor de metas por fase (descartada)
+Tentativa de simplificar o editor da H2 com uma grade item × fase e um campo "mês da mudança".
+Recusada no teste: **amarrada ao momento** (aluguel → apartamento). Daqui a um ou dois anos o
+"mês da mudança" não significaria nada e o editor precisaria ser refeito.
+
+**Requisito que fica para o E2:** um **cadastro padrão**, genérico, que se mantém ao longo dos anos
+só alterando registros. Nada no código ou na tela pode pressupor a fase de vida atual. Enquanto isso,
+o editor da H2 (linhas com tipo, chave, valor e vigência) continua valendo.
+
 ### H3: Cálculo do mês contra o plano
-- `calcMetas(...)` é uma função pura.
-  - A renda é a das linhas `RENDA` do Caulin, **sem** o que a Luanna devolve.
-  - Os valores são a parte dele, por `valorDe()`.
-  - O cartão segue a regra do checklist: pagamento fora, estorno abate, ignorada fora.
-- O envelope do débito (C6) entra como linha fixa em Contas e conta como desejo.
-- **Aceite:** um mês com fixture conferido à mão, a soma das categorias fechando o total e o
-  pagamento de fatura fora da conta.
+- `calcMetas({contas, invest, cartao, dict, metas, mesRef, pessoa})` é uma função pura.
+  - A renda é a parte da pessoa nas linhas `RENDA`. O que outra pessoa devolve está no nome dela e
+    não entra.
+  - Os valores são a parte da pessoa, por `valorDe()`.
+  - O cartão é a mesma base do checklist: pagamento fora, estorno abate, ignorada fora, sem dono
+    contado à parte.
+  - Devolve renda, total, sobra, as categorias com teto e uso, os grupos com % da renda contra a
+    regra, os estouros, o aporte (planejado × realizado), a meta da reserva e o que ficou sem categoria.
+- O envelope do débito (C6) é **dado**: entra como conta fixa lançada por ele, e a regra já o põe
+  em desejo.
+- **Aceite:** um mês com fixture conferido à mão, a soma das categorias fechando o total, o pagamento
+  de fatura fora da conta e a troca de plano só por vigência.
 
 ### H4: Tela Metas
 - Uma pergunta por vez, conforme o `PLANO-TELA-METAS.md`: no topo a divisão do mês (com a fase do
@@ -107,4 +122,18 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | 18/12/2026 | H2: na REGRA, NEC e DES são teto e INV é piso; a soma pode ficar abaixo de 100 | O plano depois da mudança tem ~10% de folga de propósito. Exigir 100 obrigaria a esconder a folga dentro de um balde |
 | 18/12/2026 | H2: vigência por "início mais recente vence"; o `mes_fim` é opcional | Mudar de fase vira uma linha nova, sem editar a anterior. O histórico de fases fica na própria aba |
 | 18/12/2026 | H2: o mês da mudança entrou como **2027-04**, provisório | As chaves estão previstas para fev–mar. Quando a data sair, basta trocar o "De" das linhas de abril |
+| 18/12/2026 | H2.1 descartada; o editor de metas será redesenhado no E2 | Pedido do Caulin: configuração genérica, que dure anos mudando só o cadastro, e não uma tela adaptada à fase atual |
+| 18/12/2026 | Princípio para o resto do épico: nada amarrado ao momento | Fases, regra, tetos e aportes são dados da planilha. Código e tela só sabem ler vigência |
+| 18/12/2026 | H3: a renda é a parte da pessoa nas linhas RENDA, pelo mesmo `valorDe()` | A devolução da Luanna está lançada como RENDA no nome dela, então cai fora sozinha. Nenhum nome ou descrição precisa estar no código |
+| 18/12/2026 | H3: `calcMetas` recebe a pessoa e não conhece fase nenhuma | Regra, tetos e aporte vêm de `metasVigentes()`. Trocar de plano é uma linha nova na aba, não código novo. O teste prova isso com um segundo plano em abril |
+| 18/12/2026 | H3: necessidade e desejo são teto, investimento é piso (`SENTIDO_GRUPO`) | É o sentido do grupo, não uma escolha do momento. Vale para qualquer regra cadastrada |
+| 18/12/2026 | H3: a cobertura de categorias (H1) passa a sair das linhas do `calcMetas` | Uma conta só. Duas montagens da mesma base poderiam discordar, como quase aconteceu com o investimento lançado em Contas |
+| 18/12/2026 | H3: categoria com teto aparece mesmo sem gasto | "R$ 0 de 700" também é informação, e some a dúvida de "o teto está cadastrado?" |
+| 18/12/2026 | H3: o envelope do C6 é dado, não código | O Caulin lança como conta fixa com o valor dele. A regra já põe "Envelope"/"C6" em Dia a dia (desejo) |
+| 18/12/2026 | O E2 (análise 360 de UX) entra depois da H3 e antes da H4 | A H3 é só cálculo e não muda com a análise. A tela Metas e o editor de metas são exatamente o que o E2 vai redesenhar: construir antes seria refazer |
 | 18/12/2026 | H2: a carga inicial foi feita pela API, com a aba recém-criada e vazia | O app só reescreve `METAS` quando a própria aba é editada nele. Com a aba vazia, não havia nada a atropelar |
+
+## Próximo épico (E2, entre a H3 e a H4)
+Uma análise 360 do app com UI/UX, usabilidade e storytelling, para deixar o conjunto coerente.
+Ele vem antes da H4 porque a tela Metas e o editor de metas são justamente o que ele vai redesenhar.
+Já entra nele o redesenho do editor de metas como cadastro padrão (ver H2.1).
