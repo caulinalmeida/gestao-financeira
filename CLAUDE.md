@@ -488,7 +488,8 @@ Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa e
 
 ## Épico em andamento
 
-**E1: Metas e Reserva**, em [`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md). Uma história
+**E2: Análise 360 de UX**, em [`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md), entre a H3 e a H4 do
+**E1: Metas e Reserva** ([`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md)). Uma história
 por vez: implementar, testar, registrar e entregar local. Commit e deploy só com o OK do Caulin.
 
 ## Ideias para evoluir (backlog)
