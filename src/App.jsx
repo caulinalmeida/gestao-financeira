@@ -2723,6 +2723,15 @@ function PainelConfig({secao,dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,co
 const COR_GRUPO={NEC:"#338ced",DES:"#e76624",INV:"#00a888"};
 
 const CARTAO_E2="min-w-0 rounded-[14px] border border-gf-border-soft bg-gf-surface p-3.5 md:px-[18px] md:py-4";
+/**
+ * Duas colunas que terminam na mesma altura. O grid estica as duas colunas
+ * (sem `items-start`), cada coluna é uma pilha flex, e o cartão marcado com
+ * ESTICA cresce até o fim dela. Sem isso, uma coluna acabava 17px antes da
+ * outra, o que parece erro de alinhamento, não respiro.
+ */
+const DUAS_COLUNAS="grid grid-cols-1 gap-3.5";
+const COLUNA="flex min-w-0 flex-col gap-3.5";
+const ESTICA="md:flex-1";
 
 function Rotulo({children,className}){
   return <p className={cn("m-0 text-micro font-bold tracking-[0.07em] text-gf-text-muted uppercase",className)}>{children}</p>;
@@ -2832,8 +2841,8 @@ function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,reserva,on
   const prox=futuros.slice(0,4);
   const iconeNivel={erro:"text-gf-red-600",aviso:"text-gf-amber-600",info:"text-gf-text-dim"};
   return(
-    <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-      <div className="grid grid-cols-1 gap-3.5">
+    <div className={cn(DUAS_COLUNAS,"md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]")}>
+      <div className={COLUNA}>
 
         <div className={CARTAO_E2}>
           <Rotulo className="mb-2">{mesLabel(mesRef)} · a sua parte</Rotulo>
@@ -2915,10 +2924,10 @@ function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,reserva,on
           </div>
         </div>
 
-        <CardReserva reserva={reserva} onIr={onIr} compacto/>
+        <CardReserva reserva={reserva} onIr={onIr} compacto className={ESTICA}/>
       </div>
 
-      <div className="grid grid-cols-1 gap-3.5">
+      <div className={COLUNA}>
         <div className={CARTAO_E2}>
           <TopoCartao rotulo="Falta pagar" acao="Abrir o checklist" onAcao={()=>onIr("pagar")}/>
           {progresso.total===0
@@ -2932,7 +2941,7 @@ function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,reserva,on
             </>}
         </div>
 
-        <div className={cn(CARTAO_E2,pendencias.length&&"border-gf-amber-100")}>
+        <div className={cn(CARTAO_E2,ESTICA,pendencias.length&&"border-gf-amber-100")}>
           <Rotulo className="mb-1">Precisa da sua atenção</Rotulo>
           {pendencias.length===0
             ?<div className="mt-1.5 flex items-center gap-1.5 text-small text-gf-green-600"><Check className="size-3.5"/>Nada pendente.</div>
@@ -2978,7 +2987,18 @@ function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,reserva,on
  * e sem as linhas se cruzarem.
  */
 function MiniSerie({k,serie}){
-  const W=360,H=96,pl=30,pr=46,pt=8,pb=20,n=serie.length;
+  // A largura do desenho é a largura real da coluna (1 unidade = 1px). Com um
+  // viewBox fixo, o gráfico escalava inteiro com a coluna, letras incluídas, e
+  // na coluna larga os rótulos ficavam com o dobro do tamanho da escala.
+  const caixa=useRef(null);
+  const [W,setW]=useState(360);
+  useEffect(()=>{
+    const el=caixa.current; if(!el||typeof ResizeObserver==="undefined") return;
+    const ro=new ResizeObserver(([e])=>setW(Math.max(240,Math.round(e.contentRect.width))));
+    ro.observe(el);
+    return()=>ro.disconnect();
+  },[]);
+  const H=112,pl=30,pr=46,pt=8,pb=20,n=serie.length;
   const vals=serie.flatMap(p=>[p[k],p["meta"+k]]).filter(v=>v!=null);
   const ymax=Math.max(60,Math.ceil(Math.max(0,...vals)/20)*20);
   const x=i=>n===1?(pl+W-pr)/2:pl+i*(W-pl-pr)/(n-1);
@@ -3003,7 +3023,7 @@ function MiniSerie({k,serie}){
   const ticks=[];for(let v=0;v<=ymax;v+=20) ticks.push(v);
   const metaHoje=serie[n-1]?.["meta"+k];
   return(
-    <div className="mt-2 first:mt-0">
+    <div ref={caixa} className="mt-2 first:mt-0">
       <div className="flex items-center gap-1.5 text-small">
         <PontoCor cor={COR_GRUPO[k]}/><b>{GRUPOS[k]}</b><span className="flex-1"/>
         <span className="text-meta text-gf-text-dim">
@@ -3075,8 +3095,8 @@ function TelaPlano({mesRef,plano,serie,metas,onIr,onFiltrar}){
   const ap=plano.aporte;
 
   return(
-    <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,12fr)_minmax(0,8fr)]">
-      <div className="flex min-w-0 flex-col gap-3.5">
+    <div className={cn(DUAS_COLUNAS,"md:grid-cols-[minmax(0,12fr)_minmax(0,8fr)]")}>
+      <div className={COLUNA}>
         <div className={CARTAO_E2}>
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <Rotulo className="flex-1">A divisão do mês</Rotulo>
@@ -3148,97 +3168,97 @@ function TelaPlano({mesRef,plano,serie,metas,onIr,onFiltrar}){
           )}
         </div>
 
-        <div className={CARTAO_E2}>
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <Rotulo className="flex-1">Categorias contra o teto</Rotulo>
-            <span className="text-meta text-gf-text-dim">a sua parte · {mesLabelCurto(mesRef)}</span>
-          </div>
-          {comTeto.length===0&&(
-            <p className="mt-2 mb-0 text-small text-gf-text-dim">Nenhum teto vale neste mês. Os gastos por categoria:</p>
-          )}
-          {comTeto.map(c=>(
-            <div key={c.categoria} {...abre(c.categoria,{cat:c.categoria})}
-              className={cn("mt-2",abre("",{}).className)}>
-              <div className="flex items-center gap-2 text-body">
-                <PontoCor cor={COR_GRUPO[c.grupo]}/><span className="min-w-0 flex-1 truncate">{c.categoria}</span>
-                <span className="tabular-nums"><b>{fmtBRL0(c.valor)}</b> <span className="text-gf-text-dim">de {fmtBRL0(c.teto)}</span></span>
-              </div>
-              <div className="relative mt-1.5 h-2 rounded bg-gf-surface-alt"
-                title={`${c.categoria}: ${fmtBRL(c.valor)} de ${fmtBRL(c.teto)} (${Math.round(c.usoTeto*100)}%) · ${c.n} lançamento${c.n===1?"":"s"}`}>
-                <div className="absolute inset-y-0 left-0 rounded-l"
-                  style={{width:Math.min(c.valor,c.teto)/maxTeto*100+"%",background:COR_GRUPO[c.grupo]}}/>
-                {c.estourou&&(
-                  <div className="absolute inset-y-0 rounded-r bg-gf-red-600"
-                    style={{left:`calc(${c.teto/maxTeto*100}% + 2px)`,width:`calc(${(c.valor-c.teto)/maxTeto*100}% - 2px)`}}/>
-                )}
-                <div className="absolute -inset-y-[3px] w-0.5 bg-gf-text-dim" style={{left:`calc(${c.teto/maxTeto*100}% - 1px)`}}/>
-              </div>
-              <div className={cn("mt-1 flex items-center justify-end gap-1 text-meta",c.estourou?"font-semibold text-gf-red-600":"text-gf-text-muted")}>
-                {c.estourou?<><TriangleAlert className="size-3.5"/>{fmtBRL0(c.valor-c.teto)} acima do teto</>:`${Math.round(c.usoTeto*100)}% do teto`}
-              </div>
-            </div>
-          ))}
-          {semTeto.length>0&&(
-            <>
-              {comTeto.length>0&&<Rotulo className="mt-5 mb-1">Sem teto cadastrado</Rotulo>}
-              {semTeto.map(c=>(
-                <div key={c.categoria} {...abre(c.categoria,{cat:c.categoria})}
-                  className={cn("py-1.5",abre("",{}).className)}>
-                  <div className="flex items-center gap-2 text-small">
-                    <PontoCor cor={COR_GRUPO[c.grupo]}/><span className="min-w-0 flex-1 truncate text-gf-text-dim">{c.categoria}</span>
-                    <span className="tabular-nums">{fmtBRL0(c.valor)}</span>
-                  </div>
-                  <div className="mt-1 ml-[17px]"><Trilho pct={c.valor/maxSem*100} cor={COR_GRUPO[c.grupo]}/></div>
-                </div>
-              ))}
-            </>
-          )}
-          {plano.semCategoria.n>0&&(
-            <div className="mt-3 flex items-center gap-2 text-small text-gf-amber-600">
-              <TriangleAlert className="size-3.5 shrink-0"/>
-              <span className="flex-1">Sem categoria · {plano.semCategoria.n} lançamento{plano.semCategoria.n===1?"":"s"}</span>
-              <span className="tabular-nums">{fmtBRL0(plano.semCategoria.valor)}</span>
-              <button onClick={()=>onIr("categorias")} className="gf-btn rounded text-gf-teal-600">Categorizar ›</button>
-            </div>
-          )}
-          {plano.semDono>0.005&&(
-            <div className="mt-2 flex items-center gap-2 text-small text-gf-amber-600">
-              <TriangleAlert className="size-3.5 shrink-0"/>
-              <span className="flex-1">Cartão sem dono, fora da conta</span>
-              <span className="tabular-nums">{fmtBRL0(plano.semDono)}</span>
-              <button onClick={()=>onIr("lanc")} className="gf-btn rounded text-gf-teal-600">Revisar ›</button>
-            </div>
-          )}
+        <div className={cn(CARTAO_E2,ESTICA)}>
+          <Rotulo className="mb-2">Mês a mês</Rotulo>
+          {serie.every(p=>p.renda<=0)
+            ?<p className="m-0 text-small text-gf-text-dim">Sem renda lançada nos meses anteriores para comparar.</p>
+            :<>
+              {ks.map(k=><MiniSerie key={k} k={k} serie={serie}/>)}
+              <p className="mt-1 mb-0 text-micro text-gf-text-muted">% da renda · tracejado = meta de cada mês</p>
+              <details className="mt-2.5">
+                <summary className="cursor-pointer text-small text-gf-text-dim">Ver em tabela</summary>
+                <table className="mt-1.5 w-full border-collapse text-small">
+                  <thead><tr className="text-meta text-gf-text-muted">
+                    <th className="py-1 text-left font-medium">Mês</th>
+                    {ks.map(k=><th key={k} className="py-1 text-right font-medium">{GRUPOS[k]}</th>)}
+                  </tr></thead>
+                  <tbody>{serie.map(p=>(
+                    <tr key={p.mesRef} className="border-t border-gf-border-soft">
+                      <td className="py-1">{mesLabelCurto(p.mesRef)}</td>
+                      {ks.map(k=>(
+                        <td key={k} className="py-1 text-right tabular-nums">
+                          {pctBR(p[k])}{p["meta"+k]!=null&&<span className="text-gf-text-muted"> / {p["meta"+k]}</span>}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </details>
+            </>}
         </div>
       </div>
 
-      <div className={CARTAO_E2}>
-        <Rotulo className="mb-2">Mês a mês</Rotulo>
-        {serie.every(p=>p.renda<=0)
-          ?<p className="m-0 text-small text-gf-text-dim">Sem renda lançada nos meses anteriores para comparar.</p>
-          :<>
-            {ks.map(k=><MiniSerie key={k} k={k} serie={serie}/>)}
-            <p className="mt-1 mb-0 text-micro text-gf-text-muted">% da renda · tracejado = meta de cada mês</p>
-            <details className="mt-2.5">
-              <summary className="cursor-pointer text-small text-gf-text-dim">Ver em tabela</summary>
-              <table className="mt-1.5 w-full border-collapse text-small">
-                <thead><tr className="text-meta text-gf-text-muted">
-                  <th className="py-1 text-left font-medium">Mês</th>
-                  {ks.map(k=><th key={k} className="py-1 text-right font-medium">{GRUPOS[k]}</th>)}
-                </tr></thead>
-                <tbody>{serie.map(p=>(
-                  <tr key={p.mesRef} className="border-t border-gf-border-soft">
-                    <td className="py-1">{mesLabelCurto(p.mesRef)}</td>
-                    {ks.map(k=>(
-                      <td key={k} className="py-1 text-right tabular-nums">
-                        {pctBR(p[k])}{p["meta"+k]!=null&&<span className="text-gf-text-muted"> / {p["meta"+k]}</span>}
-                      </td>
-                    ))}
-                  </tr>
-                ))}</tbody>
-              </table>
-            </details>
-          </>}
+      <div className={cn(CARTAO_E2,"md:self-stretch")}>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <Rotulo className="flex-1">Categorias contra o teto</Rotulo>
+          <span className="text-meta text-gf-text-dim">a sua parte · {mesLabelCurto(mesRef)}</span>
+        </div>
+        {comTeto.length===0&&(
+          <p className="mt-2 mb-0 text-small text-gf-text-dim">Nenhum teto vale neste mês. Os gastos por categoria:</p>
+        )}
+        {comTeto.map(c=>(
+          <div key={c.categoria} {...abre(c.categoria,{cat:c.categoria})}
+            className={cn("mt-2",abre("",{}).className)}>
+            <div className="flex items-center gap-2 text-body">
+              <PontoCor cor={COR_GRUPO[c.grupo]}/><span className="min-w-0 flex-1 truncate">{c.categoria}</span>
+              <span className="tabular-nums"><b>{fmtBRL0(c.valor)}</b> <span className="text-gf-text-dim">de {fmtBRL0(c.teto)}</span></span>
+            </div>
+            <div className="relative mt-1.5 h-2 rounded bg-gf-surface-alt"
+              title={`${c.categoria}: ${fmtBRL(c.valor)} de ${fmtBRL(c.teto)} (${Math.round(c.usoTeto*100)}%) · ${c.n} lançamento${c.n===1?"":"s"}`}>
+              <div className="absolute inset-y-0 left-0 rounded-l"
+                style={{width:Math.min(c.valor,c.teto)/maxTeto*100+"%",background:COR_GRUPO[c.grupo]}}/>
+              {c.estourou&&(
+                <div className="absolute inset-y-0 rounded-r bg-gf-red-600"
+                  style={{left:`calc(${c.teto/maxTeto*100}% + 2px)`,width:`calc(${(c.valor-c.teto)/maxTeto*100}% - 2px)`}}/>
+              )}
+              <div className="absolute -inset-y-[3px] w-0.5 bg-gf-text-dim" style={{left:`calc(${c.teto/maxTeto*100}% - 1px)`}}/>
+            </div>
+            <div className={cn("mt-1 flex items-center justify-end gap-1 text-meta",c.estourou?"font-semibold text-gf-red-600":"text-gf-text-muted")}>
+              {c.estourou?<><TriangleAlert className="size-3.5"/>{fmtBRL0(c.valor-c.teto)} acima do teto</>:`${Math.round(c.usoTeto*100)}% do teto`}
+            </div>
+          </div>
+        ))}
+        {semTeto.length>0&&(
+          <>
+            {comTeto.length>0&&<Rotulo className="mt-5 mb-1">Sem teto cadastrado</Rotulo>}
+            {semTeto.map(c=>(
+              <div key={c.categoria} {...abre(c.categoria,{cat:c.categoria})}
+                className={cn("py-1.5",abre("",{}).className)}>
+                <div className="flex items-center gap-2 text-small">
+                  <PontoCor cor={COR_GRUPO[c.grupo]}/><span className="min-w-0 flex-1 truncate text-gf-text-dim">{c.categoria}</span>
+                  <span className="tabular-nums">{fmtBRL0(c.valor)}</span>
+                </div>
+                <div className="mt-1 ml-[17px]"><Trilho pct={c.valor/maxSem*100} cor={COR_GRUPO[c.grupo]}/></div>
+              </div>
+            ))}
+          </>
+        )}
+        {plano.semCategoria.n>0&&(
+          <div className="mt-3 flex items-center gap-2 text-small text-gf-amber-600">
+            <TriangleAlert className="size-3.5 shrink-0"/>
+            <span className="flex-1">Sem categoria · {plano.semCategoria.n} lançamento{plano.semCategoria.n===1?"":"s"}</span>
+            <span className="tabular-nums">{fmtBRL0(plano.semCategoria.valor)}</span>
+            <button onClick={()=>onIr("categorias")} className="gf-btn rounded text-gf-teal-600">Categorizar ›</button>
+          </div>
+        )}
+        {plano.semDono>0.005&&(
+          <div className="mt-2 flex items-center gap-2 text-small text-gf-amber-600">
+            <TriangleAlert className="size-3.5 shrink-0"/>
+            <span className="flex-1">Cartão sem dono, fora da conta</span>
+            <span className="tabular-nums">{fmtBRL0(plano.semDono)}</span>
+            <button onClick={()=>onIr("lanc")} className="gf-btn rounded text-gf-teal-600">Revisar ›</button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -3306,7 +3326,7 @@ function SerieSaldo({pontos,meta,cor}){
  * Nenhum nome de caixa no código: "Reserva" só é especial porque a meta
  * RESERVA tem o nome dela.
  */
-function CardReserva({reserva:r,onIr,compacto}){
+function CardReserva({reserva:r,onIr,compacto,className}){
   const princ=r.caixas.find(c=>c.meta!=null)||null;
   const per=`${dataCurta(r.periodo.ini)} a ${dataCurta(r.periodo.fim)}`;
   // O LÍQUIDO decide se o aporte saiu: aplicar e resgatar no mesmo mês não faz
@@ -3318,7 +3338,7 @@ function CardReserva({reserva:r,onIr,compacto}){
 
   if(!r.temDados){
     return(
-      <div className={CARTAO_E2}>
+      <div className={cn(CARTAO_E2,className)}>
         <TopoCartao rotulo="Reserva" acao="Ver o plano" onAcao={()=>onIr("planoCad")}/>
         {r.metaReserva!=null&&(
           <div className="mt-2 flex items-baseline gap-2">
@@ -3336,7 +3356,7 @@ function CardReserva({reserva:r,onIr,compacto}){
   }
 
   return(
-    <div className={CARTAO_E2}>
+    <div className={cn(CARTAO_E2,className)}>
       <TopoCartao rotulo="Reserva" acao={compacto?"Ver investimentos":"Caixas"}
         onAcao={()=>onIr(compacto?"invest":"caixas")}/>
       {princ?(
@@ -3511,10 +3531,9 @@ function TelaFuturo(pp){
   const prim=futuros[0];
   const ativo=r=>!(encerrados[r.chave]&&encerrados[r.chave]<=mesProximo(mesRef));
   const totRec=recorrentes.filter(ativo).reduce((a,r)=>a+r.valor,0);
-  const secoes=[
-    {titulo:"No cartão · assinaturas e seguros",itens:recorrentes.filter(r=>r.origem==="CARTAO"),sub:"Subtotal no cartão"},
-    {titulo:"Contas fixas",itens:recorrentes.filter(r=>r.origem==="CONTA"),sub:"Subtotal em contas"},
-  ].filter(x=>x.itens.length);
+  const recCartao=recorrentes.filter(r=>r.origem==="CARTAO");
+  const recContas=recorrentes.filter(r=>r.origem==="CONTA");
+  const subtotal=itens=>fmtBRL(itens.filter(ativo).reduce((a,r)=>a+r.valor,0));
   const linhaRec=r=>{
     const fim=encerrados[r.chave];
     const on=ativo(r);
@@ -3575,37 +3594,45 @@ function TelaFuturo(pp){
         )}
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-2">
-        <div className={CARTAO_E2}>
+      {/* Os recorrentes do cartão à esquerda; à direita as parcelas e, embaixo,
+          as contas fixas. Num cartão só, os recorrentes tinham o dobro da altura
+          das parcelas e a coluna da direita ficava vazia pela metade. */}
+      <div className={cn(DUAS_COLUNAS,"md:grid-cols-2")}>
+        <div className={cn(CARTAO_E2,ESTICA)}>
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <Rotulo className="flex-1">Gastos recorrentes</Rotulo>
             <span className="text-small text-gf-text-dim tabular-nums">
               <b className="text-gf-text">{fmtBRL0(totRec)}</b>/mês · {fmtBRL0(totRec*12)} por ano
             </span>
           </div>
-          {secoes.length===0&&(
+          {recorrentes.length===0&&(
             <p className="mt-2 mb-0 text-small text-gf-text-dim">
-              Nada recorrente nos últimos três meses. Recorrente é a compra do cartão classificada como
+              Nada recorrente nos últimos meses. Recorrente é a compra do cartão classificada como
               RECORRENTE e a conta lançada como DESPESA FIXA.
             </p>
           )}
-          {secoes.map(sec=>(
-            <div key={sec.titulo}>
-              <Rotulo className="mt-3.5">{sec.titulo}</Rotulo>
-              {sec.itens.map(linhaRec)}
+          {recCartao.length>0&&(
+            <>
+              <Rotulo className="mt-3.5">No cartão · assinaturas e seguros</Rotulo>
+              {recCartao.map(linhaRec)}
               <div className="flex items-center py-1.5 text-small">
-                <span className="flex-1 text-gf-text-dim">{sec.sub}</span>
-                <b className="tabular-nums">{fmtBRL(sec.itens.filter(ativo).reduce((a,r)=>a+r.valor,0))}/mês</b>
+                <span className="flex-1 text-gf-text-dim">Subtotal no cartão</span>
+                <b className="tabular-nums">{subtotal(recCartao)}/mês</b>
               </div>
+            </>
+          )}
+          {recContas.length>0&&(
+            <div className="mt-1 text-small text-gf-text-dim tabular-nums">
+              + {subtotal(recContas)}/mês em contas fixas, ao lado
             </div>
-          ))}
+          )}
           <p className="mt-2 mb-0 text-micro text-gf-text-muted">
             Encerrar não apaga nada: o item só deixa de ser projetado a partir do mês que vem.
           </p>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-3.5">
-          <div className={CARTAO_E2}>
+        <div className={COLUNA}>
+          <div className={cn(CARTAO_E2,!recContas.length&&ESTICA)}>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <Rotulo className="flex-1">Compras parceladas</Rotulo>
               <span className="text-small text-gf-text-dim tabular-nums">
@@ -3635,6 +3662,16 @@ function TelaFuturo(pp){
               </div>
             ))}
           </div>
+
+          {recContas.length>0&&(
+            <div className={cn(CARTAO_E2,ESTICA)}>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <Rotulo className="flex-1">Contas fixas</Rotulo>
+                <span className="text-small text-gf-text-dim tabular-nums"><b className="text-gf-text">{subtotal(recContas)}</b>/mês</span>
+              </div>
+              <div className="mt-1.5">{recContas.map(linhaRec)}</div>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -5437,7 +5474,7 @@ export default function App(){
             const secs=secoesDe(pessoa);
             const pr=progressoDe(pessoa);
             return(
-              <div key={pessoa} className={CARTAO_E2}>
+              <div key={pessoa} className={cn(CARTAO_E2,"flex flex-col")}>
                 <div className="flex items-center gap-2.5">
                   <span className="inline-block size-[11px] shrink-0 rounded-full" style={{background:cor}}/>
                   <b className="text-strong">{pessoa}</b>
@@ -5468,7 +5505,8 @@ export default function App(){
                   </div>
                 )}
 
-                <div className="mt-3 border-t border-gf-border-soft pt-3">
+                <div className="min-h-3 flex-1"/>
+                <div className="border-t border-gf-border-soft pt-3">
                   {pessoa===CASAL[0]?(
                     // "Na mão" é pergunta do dia de pagar: renda menos o que já
                     // foi marcado. A SOBRA prevista mora na tela Mês — eram dois
@@ -5666,9 +5704,12 @@ export default function App(){
                 ?<div className="grid grid-cols-1 gap-3.5">
                   {painel(checklistPessoa)}{cardReceber}{cardResumo}
                 </div>
-                :<div className="grid grid-cols-2 items-start gap-3.5">
-                  <div className="grid grid-cols-1 gap-3.5">{painel(CASAL[0])}{cardReceber}</div>
-                  <div className="grid grid-cols-1 gap-3.5">{painel(CASAL[1])}{cardResumo}</div>
+                :<div className="grid grid-cols-2 gap-3.5">
+                  {/* O painel de cada pessoa cresce até a coluna da outra, com o
+                      rodapé ("Na mão" / "Parte dela") encostado embaixo: as duas
+                      colunas terminam juntas. */}
+                  <div className={cn(COLUNA,"[&>:first-child]:flex-1")}>{painel(CASAL[0])}{cardReceber}</div>
+                  <div className={cn(COLUNA,"[&>:first-child]:flex-1")}>{painel(CASAL[1])}{cardResumo}</div>
                 </div>}
             </div>
           );
