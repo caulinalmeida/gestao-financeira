@@ -513,6 +513,26 @@ glifos, e os nomes padrão do Tailwind (`text-sm`, `text-lg`…) dentro do
 `App.jsx` — eles conviveriam com a escala e ninguém saberia qual venceu ao bater
 o olho. Dentro de `src/components/ui` valem, que é código vendorizado.
 
+### Duas colunas terminam na mesma altura
+
+Mês, Pagar, Plano e Futuro são duas colunas no desktop. Coluna que acaba 17px antes da outra parece
+**erro**, não respiro, e foi o que o Caulin notou na validação. O padrão:
+
+- `DUAS_COLUNAS` no grid, **sem `items-start`**: as colunas esticam até a mais alta;
+- cada coluna é `COLUNA` (pilha flex), e o cartão que pode crescer leva `ESTICA` (`md:flex-1`);
+- no Pagar quem cresce é o painel da pessoa, com o rodapé ("Na mão" / "Parte dela") empurrado para
+  baixo por um espaçador `flex-1`;
+- quando uma coluna tem o dobro da outra, esticar não resolve (vira cartão vazio): **redistribuir**.
+  Foi assim no Plano (Mês a mês foi para baixo da divisão) e no Futuro (contas fixas viraram cartão
+  próprio à direita).
+
+Conferir **medindo**, não no olho: no modo local, `getBoundingClientRect()` de cada cartão
+`rounded-[14px]` dá o `bottom` de cada coluna.
+
+> **Gráfico SVG em coluna de largura variável:** `viewBox` fixo com `w-full` escala o desenho
+> inteiro, letras junto, e a escala tipográfica deixa de valer. `MiniSerie` mede a largura real com
+> `ResizeObserver` e desenha em 1 unidade = 1px.
+
 ### Abaixo de 768px, tabela não existe
 
 As sete tabelas do app têm de 420 a 680px de largura mínima — num aparelho de 390px todas rolavam na horizontal, com os controles de edição nascendo fora da tela. Cada uma tem agora duas formas: `isMobile ? cartões : <table>`. São dois tipos de cartão, e a escolha entre eles é sobre o que a tela faz:
@@ -538,13 +558,12 @@ Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa e
 - Não colocar `clientId`/`clientSecret` do Pluggy no repositório ou no bundle
 - Não reintroduzir o import de CSV — foi removido de propósito quando o Open Finance passou a funcionar
 
-## Épico em andamento
+## Épicos
 
-**E1: Metas e Reserva**, em [`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md): H5 (cofrinhos pelo
-sync) e H6 (caixas e progresso da reserva) construídas e publicadas em 18/12/2026 (site, GitHub e Apps
-Script). O **E2: Análise 360 de UX** ([`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md)) também está no ar.
-O Caulin validou em 19/12 e pediu dez ajustes (registrados no E2, seção "Ajustes da validação"). Os
-próximos ele vai pontuando conforme usa.
+Nenhum em andamento. **E1: Metas e Reserva** ([`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md))
+e **E2: Análise 360 de UX** ([`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md)) foram fechados em 19/12/2026,
+validados no app publicado, com os ajustes da validação já no ar. O Caulin está ajustando cadastros e
+tetos pelo uso e vai pontuando o que aparecer: isso vira lote pequeno de ajustes, não épico novo.
 
 ## Ideias para evoluir (backlog)
 
@@ -557,6 +576,9 @@ próximos ele vai pontuando conforme usa.
 - Plano: comparar o investimento lançado à mão com o que de fato entrou nos cofrinhos (`OF_INVEST_MOV`), e sugerir o lançamento quando faltar
 - Meta por caixa no Cadastros › Plano: hoje o editor oferece só a chave `RESERVA`, mas `metaDaCaixa` já aceita qualquer nome de caixa
 - Cripto (fora do E1): o histórico de preço médio
+- Recorrentes: a mesma loja com dois textos (`SUPERMERCADOS BERGAMINSAO` e `SUPERMERCADO BERGAMINISAO`) vira dois recorrentes. Uma chave mais tolerante (sem plural, sem cidade colada) juntaria
+- Plano no celular: com o rearranjo das colunas, as categorias vêm depois do mês a mês; antes vinham antes
+- Investimentos: a tela tem só a reserva; o resto (outras aplicações, cripto) entra ali
 
 ## Como rodar localmente
 

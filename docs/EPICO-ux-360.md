@@ -3,6 +3,9 @@
 > Documento **público**: nenhum valor real aqui. Prints, números e a auditoria com dados reais
 > ficam em `docs/privado/` (gitignored).
 
+**Fechado em 19/12/2026**, validado pelo Caulin no app publicado. Daqui em diante, ajuste que
+aparecer no uso vira lote pequeno (ver "Ajustes da validação"), sem épico novo.
+
 ## Objetivo
 
 Deixar o app coerente como um todo antes de construir mais tela, com UI/UX, usabilidade e
@@ -160,6 +163,8 @@ O Caulin usou o app publicado e pediu dez ajustes. Os dez entraram juntos:
 | 8 | Futuro: a barra do mês só mostrava as parcelas | O detalhe mostra os recorrentes daquele mês (na sua parte) e as parcelas |
 | 9 | Futuro: só apareciam as assinaturas já cobradas na fatura aberta | Recorrentes ativos pelos quatro últimos meses (regra no `CLAUDE.md`, "Recorrentes") |
 | 10 | Reserva não fazia sentido no Futuro | Tela nova **Investimentos**, por enquanto só com a reserva. O cartão da tela Mês leva para ela |
+| 11 | "Alguns blocos desalinhados" | Era real: em Mês, Pagar, Plano e Futuro as duas colunas terminavam em alturas diferentes (17px no Mês, centenas de px no Plano e no Futuro). As colunas agora esticam juntas; Plano e Futuro foram reequilibrados (regra no `CLAUDE.md`, "Duas colunas") |
+| 12 | Login pedia um monte de confirmações | O Entrar forçava `prompt:"consent"`. Agora o Google só pergunta na primeira autorização (problema 25 do `CLAUDE.md`) |
 
 ### Achado durante as fatias: parcelas no mês errado
 Validando o Futuro contra os dados reais, duas falhas de dado que não eram de tela:
@@ -181,5 +186,6 @@ Validando o Futuro contra os dados reais, duas falhas de dado que não eram de t
 | 18/12/2026 | Mockup aprovado, e Futuro ganha os **gastos recorrentes** | Pedido do Caulin na aprovação: ver, além das parcelas, as assinaturas, o seguro do carro e as contas fixas. O compromisso futuro tem duas camadas, recorrentes (a base que se repete) e parcelas (que vão acabando), num gráfico empilhado com o par magenta `#e24d8b` e azul `#338ced`, validado. Cada recorrente mostra o valor por mês e por ano |
 | 18/12/2026 | Futuro: o gráfico vai em largura cheia, e as duas colunas embaixo ficam com alturas parecidas | Com os recorrentes, a coluna da esquerda ficou com o dobro da altura da direita. Isso é o defeito que o plano da tela Metas (04/12) já mandava evitar |
 | 18/12/2026 | A captura usa o protocolo do DevTools, não `msedge --screenshot` | No Windows, a janela headless tem largura mínima de ~500px. Pedindo 390, o app se desenhava em 500 e a foto saía cortada, então o celular nunca aparecia de verdade. A emulação de viewport faz o `matchMedia` do app enxergar 390. Não precisa de dependência nova, porque o WebSocket é nativo do Node 22+ |
+| 19/12/2026 | Duas colunas sempre terminam na mesma altura, medido antes de publicar | Diferença pequena entre colunas parece erro, não respiro. Desalinhamento se mede (`getBoundingClientRect` dos cartões no modo local), não se estima no print |
 | 19/12/2026 | Recorrente ativo = mês aberto ou anterior, ou duas vezes nos últimos quatro meses | O Caulin deixou a escolha comigo entre "usar dezembro como base" e "um cadastro de assinaturas". Um cadastro seria mais uma coisa para manter à mão, e o dicionário já diz o que é RECORRENTE. Um mês fixo como base envelhece. A janela móvel se mantém sozinha. A regra das duas vezes nasceu dos dados: com três meses sem ela, um posto de novembro e um lançamento manual único entravam como assinatura e o comprometido dos meses seguintes inflava |
 | 18/12/2026 | O "Encerrar" de um recorrente é gravado no `OF_AJUSTES`, com tipo `REC` | Recorrente = fixo no cartão ou conta fixa. Encerrar precisa durar entre syncs; é decisão do usuário (como o dono de uma transação), a aba já é do app, e nada de coluna nova. Decidido na F6 |

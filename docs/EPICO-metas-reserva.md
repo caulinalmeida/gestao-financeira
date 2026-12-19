@@ -1,6 +1,8 @@
 # Épico E1: Metas e Reserva
 
-**Aberto em 18/12/2026.** É o registro vivo do épico: histórias, status e decisões.
+**Aberto em 18/12/2026, fechado em 19/12/2026.** É o registro do épico: histórias, status e decisões.
+Validado pelo Caulin no app publicado. Os ajustes que saíram da validação estão no E2
+([`EPICO-ux-360.md`](EPICO-ux-360.md), "Ajustes da validação"); os seguintes ele vai pontuando conforme usa.
 
 > **Sem valores reais aqui.** O repositório é público. Tetos, metas, saldos e salários moram
 > na planilha (aba `METAS`) ou em `docs/privado/`, que o git ignora.
@@ -39,9 +41,9 @@ Fora do escopo: cripto. E as finanças pessoais da Luanna, conforme a decisão d
 | H2 | Aba `METAS`: regra, tetos, fases do aporte, meta da reserva | ✅ 18/12 |
 | H2.1 | Editor de metas por fase (lado a lado) | ❌ descartada, vai para o E2 |
 | H3 | Cálculo do mês contra o plano | ✅ 18/12 |
-| H4 | Tela Metas | ✅ 18/12, construída como a tela Plano do E2 (fatia F5); falta o teste do Caulin |
-| H5 | Cofrinhos entrando pelo sync | 🔨 no Apps Script desde 18/12; falta conferir com o app do banco |
-| H6 | Caixas e progresso da reserva | 🔨 construída 18/12; falta o teste do Caulin |
+| H4 | Tela Metas | ✅ 19/12, construída como a tela Plano do E2 (fatia F5) |
+| H5 | Cofrinhos entrando pelo sync | ✅ 19/12: os saldos por caixa batem com o app do banco |
+| H6 | Caixas e progresso da reserva | ✅ 19/12; a reserva ganhou tela própria (Investimentos) na validação |
 | — | Encerramento: `CLAUDE.md`, backlog, memória | ✅ 18/12 (o épico fecha com a validação do Caulin) |
 
 ### H1: Categoria em cada gasto
