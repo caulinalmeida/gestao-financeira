@@ -48,7 +48,7 @@ const alvos = [
   'function mesProximo(', 'function chaveCompra(', 'function mesmaCompra(', 'function projetarParcelas(',
   'function semSufixoParcela(',
   'function participantes(', 'function valorDe(', 'function donoCanonico(',
-  'function terceirosDe(', 'function chavePago(', 'function chaveGrupo(',
+  'function terceirosDe(', 'function chavePago(', 'function chaveGrupo(', 'function chaveReceber(',
   'function cmpValor(', 'function ordenarLinhas(', 'function chaveData(',
   'function diaDoCartao(', 'function mesAtualKey(',
   'function faturasPendentesDoBanco(',
@@ -65,7 +65,7 @@ const alvos = [
   'function calcMetas(',
   // E2 (o mês contado)
   'function fmtBRL0(', 'function rotuloRateio(', 'function secoesDaPessoa(', 'function progressoDaPessoa(',
-  'function chaveRecorrente(', 'function recorrentesDoMes(', 'function compromissosFuturos(',
+  'function chaveRecorrente(', 'function recorrentesDoMes(', 'function recorrentesAtivos(', 'function compromissosFuturos(',
   'function pendenciasDoMes(',
   'function baseCartaoDoMes(', 'function mesesDaSerie(', 'function pontoDoPlano(', 'function proximaRegra(',
   'function mesAnterior(', 'function vigenciasDe(', 'function gravarVigencia(',
@@ -1433,6 +1433,10 @@ console.log('\n=== 25. Lançamentos: origens, revisão e filtros ===');
   eq('filtro por dono olha os participantes', ks({ dono: 'Luanna' }), ['TX|t1', 'CONTA|c1']);
   eq('busca ignora acento e caixa', ks({ q: 'aluguél' }), ['CONTA|c1']);
   eq('filtro por origem', ks({ origem: 'manual' }), ['MAN|m1']);
+  // O Plano abre a lista filtrada pelo grupo (Necessidades, Desejos, Investimento).
+  eq('filtro por grupo: investimento', ks({ grupo: 'INV' }), ['INV|i1']);
+  ok('filtro por grupo: só linhas daquele grupo', ctx.filtrarLancamentos(L, { ...F, grupo: 'NEC' }).every(l => l.grupo === 'NEC'));
+  eq('grupo vazio não filtra', ks({ grupo: '' }), ks({}));
   const soma = ctx.filtrarLancamentos(L, F).filter(ctx.contaNoTotal).reduce((a, l) => a + l.valor, 0);
   eq('total das saídas = contas + cartão + manual + invest', soma, 200 + 80 + 30 + 50 + 2000 + 300);
 }
@@ -1606,6 +1610,39 @@ console.log('\n=== 29. Caixas, evolução e aporte do mês ===');
   eq('sem caixa na chave ""', mm.caixas[''], { aplicado: 80, resgatado: 0 });
   ok('o dia do vencimento anterior fica fora; tipo desconhecido fica fora', !mm.itens.some(i => i.id === 'm5' || i.id === 'm6'));
   eq('itens do mais recente ao mais antigo', mm.itens[0].id, 'm2');
+}
+
+// ── 30. Ajustes da validação do E1/E2 ──────────────────────────────────────
+console.log('\n=== 30. Recorrentes ativos e "a receber" ===');
+{
+  const R = (nome, valor, extra) => ({ nome, valor, dono: 'Caulin', parcelas: 'RECORRENTE', ...extra });
+  const cartaoPorMes = [
+    // A ordem de entrada não importa: a cobrança mais recente vence.
+    { mesRef: '2027-01', linhas: [R('STREAMING', 45), R('ACADEMIA', 100, { dono: 'Dividido' })] },
+    { mesRef: '2026-11', linhas: [R('STREAMING', 40), R('SEGURO AUTO', 300), R('LOJA', 99, { parcelas: 'VARIÁVEL' }),
+      R('POSTO AVULSO', 50), R('SEGURO VIDA', 30)] },
+    // Seguro de vida pulou dezembro (cobrado perto do fechamento): duas vezes na janela basta.
+    { mesRef: '2026-10', linhas: [R('SEGURO VIDA', 30)] },
+    { mesRef: '2026-12', linhas: [R('STREAMING', 40), R('SEGURO AUTO', 310), R('MUSICA', 20)] },
+  ];
+  const contas = [{ transacao: 'Condomínio', valor: '800', dono: 'Dividido', tipo: 'DESPESA FIXA' }];
+  const at = ctx.recorrentesAtivos({ mesRef: '2027-01', cartaoPorMes, contas, dict: [], pessoa: 'Caulin' });
+  const por = Object.fromEntries(at.map(r => [r.texto, r]));
+  eq('mês aberto, mês anterior ou duas vezes na janela; variável e avulso não',
+    at.map(r => r.texto).sort(), ['ACADEMIA', 'Condomínio', 'MUSICA', 'SEGURO AUTO', 'SEGURO VIDA', 'STREAMING']);
+  eq('quantas vezes foi cobrado', [por.STREAMING.vezes, por['SEGURO VIDA'].vezes], [3, 2]);
+  eq('valor da cobrança mais recente (reajuste)', [por.STREAMING.valor, por['SEGURO AUTO'].valor], [45, 310]);
+  eq('último mês de cada um', [por.STREAMING.ultimoMes, por['SEGURO AUTO'].ultimoMes, por.MUSICA.ultimoMes], ['2027-01', '2026-12', '2026-12']);
+  eq('noMes só para o que caiu no mês aberto', [por.STREAMING.noMes, por['SEGURO AUTO'].noMes, por['Condomínio'].noMes], [true, false, true]);
+  eq('na parte da pessoa', [por.ACADEMIA.valor, por['Condomínio'].valor], [50, 400]);
+  eq('do maior para o menor', at.map(r => r.valor), [...at.map(r => r.valor)].sort((a, b) => b - a));
+  ok('cobrado uma vez só, dois meses atrás, não é recorrente ativo', !por['POSTO AVULSO']);
+  eq('sem meses: só as contas', ctx.recorrentesAtivos({ mesRef: '2027-01', cartaoPorMes: [], contas, dict: [], pessoa: 'Caulin' }).length, 1);
+
+  const k1 = ctx.chaveReceber('2027-01', 'Rafael', 123.4);
+  eq('chave do recebido: mês, nome e total', k1, 'RECEBER|2027-01|RAFAEL|123.40');
+  ok('outro total, outra chave (uma compra nova derruba o recebido)', ctx.chaveReceber('2027-01', 'Rafael', 150) !== k1);
+  ok('não colide com a chave de um pago', !k1.startsWith('TX|') && !k1.startsWith('G|'));
 }
 
 console.log('\n' + '='.repeat(52));

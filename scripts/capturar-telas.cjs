@@ -29,7 +29,7 @@ const NAVEGADORES = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ];
 // As seções do App (SECOES + Cadastros); o id vai no parâmetro `tela`.
-const TELAS = ['mes', 'pagar', 'lanc', 'plano', 'futuro', 'cad'];
+const TELAS = ['mes', 'pagar', 'lanc', 'plano', 'futuro', 'invest', 'cad'];
 const TAMANHOS = [
   { nome: 'desktop', w: 1440, h: 900 },
   { nome: 'desktop-inteira', w: 1440, h: 900, inteira: true },

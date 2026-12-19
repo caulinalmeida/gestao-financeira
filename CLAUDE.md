@@ -17,7 +17,7 @@ App web de controle financeiro doméstico para duas pessoas (Caulin e Luanna) qu
 - **Tailwind v4 + shadcn/ui** (componentes vendorizados em `src/components/ui/`, JSX puro)
 - A UI está **em migração**: tela migrada usa Tailwind, tela não migrada usa inline style. Os dois convivem de propósito e leem a **mesma paleta** — ver "Estilo visual"
 - Sem roteador — navegação por state (`tela`, `cadVista`, `mesRef`)
-- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?) e **Cadastros** (plano, categorias e dicionário, pessoas, cartões, conexão). Barra lateral no desktop, barra de baixo com as cinco primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
+- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?), **Investimentos** (como está a reserva? Por enquanto só o cartão da reserva; o resto dos investimentos entra ali depois) e **Cadastros** (plano, categorias e dicionário, pessoas, caixas, cartões, conexão). Barra lateral no desktop, barra de baixo com as seis primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
 
 ## Estrutura de arquivos
 
@@ -157,7 +157,8 @@ O app grava `pedido_sync = <timestamp>` em `OF_STATUS`; um gatilho de 5 min do A
   - `Caulin+Rafael` → ÷2 · `Caulin+Luanna+Rafael` → ÷3
 - `participantes()` e `valorDe()` são o único ponto onde o rateio acontece — a soma das partes sempre fecha o total
 - Terceiros vêm da aba `PESSOAS` (cadastro), para o mesmo nome escrito de duas formas não virar duas pessoas nos totais
-- No checklist, terceiro **não** vira coluna: sai das despesas do casal e aparece no card "A receber"
+- No checklist, terceiro **não** vira coluna: sai das despesas do casal e aparece no card "A receber". Cada terceiro tem um checkbox de **recebido** (chave `RECEBER|mês|nome|total` no `CHECKLIST_PAGO`): marcado, sai das pendências da tela Mês e aparece "✓ recebido" no resumo. A chave leva o total, então uma compra nova no nome dele derruba a marcação
+- **A renda da Luanna é automática**: sem nenhuma RENDA dela maior que zero no mês, ela vale a parte dela (`desp.Luanna`), que é exatamente o que ela transfere. Era uma linha "Parte Luanna" digitada à mão todo mês. Lançada à mão, vale a lançada
 
 ### Categorias de lançamento
 - **RENDA** — só aparece no cálculo de renda, nunca em despesas
@@ -202,6 +203,12 @@ Estrutura obrigatória, não simplificar:
 > discordar do que está na tela. Marcar um grupo do cartão (Fixos/Parcelados/
 > Variáveis) continua marcando cada linha por trás — é o que alimenta
 > `estaPago` e, por ele, o "Na mão".
+
+### Recorrentes (tela Futuro)
+- **Ativo não é só o que está na fatura do mês.** `recorrentesAtivos()` olha a base de cartão do mês aberto e dos **três anteriores**: entra o que foi cobrado como RECORRENTE no mês aberto ou no anterior, ou em pelo menos **dois** meses da janela. Só a fatura aberta deixava a lista quase vazia no começo do mês (em janeiro/27, duas assinaturas), e o seguro do carro, cobrado perto do fechamento, pula de fatura. As duas vezes seguram o gasto avulso que o dicionário marca como RECORRENTE (um posto num mês só)
+- O valor é o da cobrança **mais recente** (assinatura reajusta). Conta fixa vem só do mês aberto, porque é lançada à mão
+- **Encerrar** continua sendo o caminho para quem cancelou; sem ele, o item sai sozinho quando a janela deixa de vê-lo. Assinatura **anual** não entra: quatro meses não bastam para vê-la
+- Mercado e combustível aparecem porque o dicionário os classifica como RECORRENTE. É decisão do usuário: mudar para VARIÁVEL no dicionário, ou Encerrar, tira da projeção
 
 ### Parcelas (tela Futuro)
 Projeta as parcelas futuras a partir de `OF_TRANSACOES`, **sem armazenar nada novo**.
@@ -535,7 +542,8 @@ Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa e
 **E1: Metas e Reserva**, em [`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md): H5 (cofrinhos pelo
 sync) e H6 (caixas e progresso da reserva) construídas e publicadas em 18/12/2026 (site, GitHub e Apps
 Script). O **E2: Análise 360 de UX** ([`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md)) também está no ar.
-Os dois esperam a validação do Caulin; ajustes que saírem dela viram histórias novas.
+O Caulin validou em 19/12 e pediu dez ajustes (registrados no E2, seção "Ajustes da validação"). Os
+próximos ele vai pontuando conforme usa.
 
 ## Ideias para evoluir (backlog)
 
