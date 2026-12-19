@@ -197,11 +197,19 @@ function loadGsiScript(){
   });
 }
 
-async function getToken(forceConsent=false){
+/**
+ * Token de acesso do Google. `novo` ignora o que está guardado (o botão Entrar).
+ *
+ * O pedido vai com prompt:"" e NÃO "consent": com "consent" o Google mostrava a
+ * tela de permissões (e o aviso de app não verificado) a cada login, como se
+ * fosse a primeira vez. Vazio, ele só pergunta na primeira autorização; depois
+ * o popup abre, reconhece a conta e fecha sozinho.
+ */
+async function getToken(novo=false){
   if(MODO_LOCAL) return "local";
   await loadGsiScript();
   const stored=getStoredToken();
-  if(stored&&!forceConsent) return stored;
+  if(stored&&!novo) return stored;
   return new Promise((res,rej)=>{
     if(!tokenClient){
       tokenClient=window.google.accounts.oauth2.initTokenClient({
@@ -213,7 +221,7 @@ async function getToken(forceConsent=false){
         }
       });
     }
-    tokenClient.requestAccessToken({prompt:forceConsent?"consent":""});
+    tokenClient.requestAccessToken({prompt:""});
   });
 }
 
