@@ -410,6 +410,7 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 | `testarWidgetUpdate()` | Se o widget do Pluggy Connect cabe no app (hoje: não, 403) |
 | `testarWebhook()` | Se dá para registrar webhook por API key (22/12/2026: não, `WEBHOOKS_WRITE_NOT_ALLOWED`; só pelo Dashboard) |
 | `historicoWebhook()` / `configurarWebhook()` | O que o webhook do Pluggy recebeu / a URL para cadastrar no Dashboard |
+| `testarFontesCripto(carteiras?)` | E3-H0: o que cada fonte de cripto entrega nos endereços reais (Solana, EVM, BTC, CoinGecko, Coin Metrics, PTAX, Telegram). Só lê. Sem parâmetro, lê a aba `CRIPTO_CARTEIRAS` |
 | `testarConexao()` | Valida credenciais e lista os cartões conectados |
 | `sincronizarAgora()` | Sync completo, na hora |
 | `conferirFatura()` | Compara nosso total com o do banco, mês a mês |
@@ -579,7 +580,13 @@ Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa e
 
 ## Épicos
 
-Nenhum em andamento. **E1: Metas e Reserva** ([`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md))
+**Em andamento: E3, Investimentos** ([`docs/EPICO-investimentos.md`](docs/EPICO-investimentos.md)), aberto em 22/12/2026. O
+objetivo é transformar a tela Investimentos no hub do patrimônio: renda fixa pelo Open Finance, cripto
+pela leitura pública das carteiras, política de alocação na `METAS`, sugestão do aporte, zonas de mercado,
+custo médio e lucro, e avisos no Telegram. As chaves das APIs ficam nas Script Properties
+([`docs/SETUP-CRIPTO.md`](docs/SETUP-CRIPTO.md)), e os endereços das carteiras ficam na planilha, nunca no repositório.
+
+Antes do E3, **E1: Metas e Reserva** ([`docs/EPICO-metas-reserva.md`](docs/EPICO-metas-reserva.md))
 e **E2: Análise 360 de UX** ([`docs/EPICO-ux-360.md`](docs/EPICO-ux-360.md)) foram fechados em 19/12/2026,
 validados no app publicado, com os ajustes da validação já no ar. O Caulin está ajustando cadastros e
 tetos pelo uso e vai pontuando o que aparecer: isso vira lote pequeno de ajustes, não épico novo.

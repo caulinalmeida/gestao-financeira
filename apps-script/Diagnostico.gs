@@ -528,3 +528,262 @@ function exportarAbasDoApp() {
   });
   return JSON.stringify(out);
 }
+
+/**
+ * E3-H0: o que cada fonte de cripto entrega, com os endereços REAIS.
+ *
+ * Responde, antes de construir o sync, as perguntas que decidem o desenho:
+ *   - os RPCs públicos aceitam chamada vinda do Google, ou é preciso chave?
+ *   - a Solana devolve os tokens (JitoSOL, memecoin) e com que nome?
+ *   - o CoinGecko tem preço em R$ dos tokens que aparecem, e até quantos dias
+ *     de histórico a chave demo alcança?
+ *   - a Coin Metrics Community tem MVRV de BTC, ETH e SOL? Desde quando?
+ *
+ * As carteiras vêm do parâmetro (lista de {endereco, caixa, rotulo} ou o JSON
+ * dela) ou, sem parâmetro, da aba CRIPTO_CARTEIRAS. Só lê: não grava nada, não
+ * manda mensagem. Os endereços aparecem encurtados na saída.
+ */
+function testarFontesCripto(carteiras) {
+  var log = [], resumo = [];
+  function p(s) { log.push(s); Logger.log(s); }
+  function marca(fonte, ok, nota) { resumo.push((ok === null ? '⚪ ' : ok ? '✅ ' : '❌ ') + fonte + (nota ? ' · ' + nota : '')); }
+  function brl(v) { return v == null || isNaN(v) ? '—' : 'R$ ' + Number(v).toFixed(2); }
+
+  if (typeof carteiras === 'string') carteiras = JSON.parse(carteiras);
+  if (!carteiras || !carteiras.length) carteiras = _carteirasDaAba();
+  carteiras = (carteiras || []).map(function (c) {
+    return { endereco: String(c.endereco).trim(), caixa: c.caixa || '', rotulo: c.rotulo || '',
+             rede: c.rede || _redeDoEndereco(c.endereco) };
+  });
+
+  p('=== FONTES DE CRIPTO (E3-H0) ===');
+  p('Chaves configuradas: ' + ['HELIUS_API_KEY', 'ALCHEMY_API_KEY', 'COINGECKO_API_KEY',
+    'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'].map(function (k) {
+      return k + (_prop(k) ? ' ✓' : ' ✗');
+    }).join(' · '));
+  p('Carteiras: ' + carteiras.length + ' (' + carteiras.map(function (c) {
+    return c.rede || '?';
+  }).join(', ') + ')');
+
+  // ── 1. Preços (antes, para estimar o valor de cada carteira) ──────────────
+  var cgKey = _prop('COINGECKO_API_KEY');
+  var cgBase = 'https://api.coingecko.com/api/v3';
+  var cgQs = cgKey ? '&x_cg_demo_api_key=' + cgKey : '';
+  var ids = ['bitcoin', 'ethereum', 'solana', 'jito-staked-sol', 'ponke', 'usd-coin', 'tether'];
+  var preco = {};
+  p('');
+  p('1) CoinGecko ' + (cgKey ? '(chave demo)' : '(público, sem chave)'));
+  var pr = _crHttp(cgBase + '/simple/price?ids=' + ids.join(',') + '&vs_currencies=brl,usd' + cgQs);
+  if (pr.ok) {
+    preco = pr.body;
+    ids.forEach(function (id) {
+      var x = preco[id];
+      p('   ' + id + ': ' + (x ? brl(x.brl) + ' · US$ ' + x.usd : '(sem preço)'));
+    });
+    marca('CoinGecko preço', true, pr.ms + ' ms');
+  } else {
+    p('   ❌ ' + _crFalha(pr));
+    marca('CoinGecko preço', false, _crFalha(pr));
+  }
+  var hist = _crHttp(cgBase + '/coins/bitcoin/market_chart?vs_currency=brl&days=365&interval=daily' + cgQs);
+  if (hist.ok && hist.body.prices && hist.body.prices.length) {
+    var pts = hist.body.prices;
+    var de = new Date(pts[0][0]).toISOString().slice(0, 10);
+    p('   histórico pedido: 365 dias (o limite do plano demo) → veio ' + pts.length + ' pontos, desde ' + de);
+    marca('CoinGecko histórico', true, pts.length + ' dias');
+  } else {
+    p('   histórico 365 dias: ' + (hist.ok ? 'vazio' : _crFalha(hist)));
+    marca('CoinGecko histórico', false, hist.ok ? 'vazio' : _crFalha(hist));
+  }
+  function precoDe(sym) {
+    var mapa = { SOL: 'solana', wSOL: 'solana', ETH: 'ethereum', BTC: 'bitcoin', JitoSOL: 'jito-staked-sol',
+                 PONKE: 'ponke', USDC: 'usd-coin', USDT: 'tether' };
+    var id = mapa[sym];
+    return id && preco[id] ? preco[id].brl : null;
+  }
+
+  // ── 2. Carteiras ──────────────────────────────────────────────────────────
+  var totalEstimado = 0, mintsVistos = {};
+  p('');
+  p('2) Carteiras · Solana via ' + (_prop('HELIUS_API_KEY') ? 'Helius' : 'RPC público') +
+    ' · EVM via ' + (_prop('ALCHEMY_API_KEY') ? 'Alchemy' : 'publicnode') + ' · BTC via mempool.space');
+  var falhouSol = false, falhouEvm = false, falhouBtc = false;
+  carteiras.forEach(function (c) {
+    var titulo = '   • [' + (c.caixa || '—') + '] ' + (c.rotulo || '') + ' ' + _abrev(c.endereco) + ' (' + c.rede + ')';
+    if (c.rede === 'SOLANA') {
+      var b = _crRpc(_crUrlSolana(), 'getBalance', [c.endereco]);
+      if (!b.ok) { p(titulo + ' ❌ ' + b.erro); falhouSol = true; return; }
+      var sol = (b.result && b.result.value || 0) / 1e9;
+      var tk = _crSolTokens(c.endereco);
+      var v = sol * (precoDe('SOL') || 0);
+      var partes = ['SOL ' + sol.toFixed(4)];
+      if (!tk.ok) { partes.push('tokens ❌ ' + tk.erro); falhouSol = true; }
+      (tk.tokens || []).forEach(function (t) {
+        var sym = CR_MINTS_CONHECIDOS[t.mint];
+        mintsVistos[t.mint] = sym || '';
+        var pz = sym ? precoDe(sym) : null;
+        if (pz) v += t.qtd * pz;
+        partes.push((sym || _abrev(t.mint)) + ' ' + t.qtd);
+      });
+      totalEstimado += v;
+      p(titulo + ' ≈ ' + brl(v));
+      p('       ' + partes.join(' · '));
+    } else if (c.rede === 'EVM') {
+      var vE = 0, partesE = [];
+      Object.keys(CR_EVM).forEach(function (rede) {
+        var r = _crRpc(_crUrlEvm(rede), 'eth_getBalance', [c.endereco, 'latest']);
+        if (!r.ok) { partesE.push(rede + ' ❌ ' + r.erro); falhouEvm = true; return; }
+        var eth = _crHexParaNum(r.result, 18);
+        vE += eth * (precoDe('ETH') || 0);
+        var txt = rede + ' ' + eth.toFixed(5) + ' ETH';
+        if (_prop('ALCHEMY_API_KEY')) {
+          var tb = _crRpc(_crUrlEvm(rede), 'alchemy_getTokenBalances', [c.endereco]);
+          if (tb.ok) {
+            var nz = ((tb.result && tb.result.tokenBalances) || []).filter(function (x) {
+              return x.tokenBalance && !/^0x0*$/.test(x.tokenBalance);
+            });
+            txt += ' + ' + nz.length + ' token(s)';
+            nz.slice(0, 8).forEach(function (x) {
+              var md = _crRpc(_crUrlEvm(rede), 'alchemy_getTokenMetadata', [x.contractAddress]);
+              var m = md.ok ? md.result : null;
+              txt += ' [' + (m && m.symbol || _abrev(x.contractAddress)) + ' ' +
+                     (m ? _crHexParaNum(x.tokenBalance, m.decimals).toFixed(4) : '?') + ']';
+            });
+          } else { txt += ' tokens ❌ ' + tb.erro; falhouEvm = true; }
+        }
+        partesE.push(txt);
+      });
+      totalEstimado += vE;
+      p(titulo + ' ≈ ' + brl(vE) + ' (só o ETH nativo' + (_prop('ALCHEMY_API_KEY') ? '' : '; tokens pedem a Alchemy') + ')');
+      p('       ' + partesE.join(' · '));
+    } else if (c.rede === 'BTC') {
+      var m = _crHttp('https://mempool.space/api/address/' + c.endereco);
+      if (!m.ok) { p(titulo + ' ❌ ' + _crFalha(m)); falhouBtc = true; return; }
+      var cs = m.body.chain_stats || {}, ms = m.body.mempool_stats || {};
+      var sats = (cs.funded_txo_sum - cs.spent_txo_sum) + ((ms.funded_txo_sum || 0) - (ms.spent_txo_sum || 0));
+      var btc = sats / 1e8, vB = btc * (precoDe('BTC') || 0);
+      totalEstimado += vB;
+      p(titulo + ' ≈ ' + brl(vB));
+      p('       BTC ' + btc.toFixed(8) + ' · ' + (cs.tx_count || 0) + ' transações');
+    } else {
+      p(titulo + ' ❓ formato de endereço não reconhecido');
+    }
+  });
+  p('   Total estimado: ' + brl(totalEstimado) + ' (tokens sem preço conhecido ficam de fora)');
+  var temSol = carteiras.some(function (c) { return c.rede === 'SOLANA'; });
+  var temEvm = carteiras.some(function (c) { return c.rede === 'EVM'; });
+  var temBtc = carteiras.some(function (c) { return c.rede === 'BTC'; });
+  if (temSol) marca('Solana saldos/tokens', !falhouSol, _prop('HELIUS_API_KEY') ? 'Helius' : 'RPC público');
+  if (temEvm) marca('EVM saldos', !falhouEvm, _prop('ALCHEMY_API_KEY') ? 'Alchemy (com tokens)' : 'publicnode (sem tokens)');
+  if (temBtc) marca('BTC (mempool.space)', !falhouBtc);
+
+  // ── 3. Helius: nomes/preços (DAS) e transações interpretadas ──────────────
+  var hk = _prop('HELIUS_API_KEY');
+  var solAlvos = carteiras.filter(function (c) { return c.rede === 'SOLANA'; });
+  var solAlvo = solAlvos[0];
+  p('');
+  p('3) Helius (DAS e transações interpretadas)');
+  if (!hk) { p('   ⚪ sem HELIUS_API_KEY: pulado'); marca('Helius DAS/transações', null, 'sem chave'); }
+  else if (solAlvo) {
+    // searchAssets com tokenType fungible: o getAssetsByOwner devolve NFT de spam na
+    // primeira página e esconde os tokens. Aqui vêm só os fungíveis, com preço.
+    var das = { ok: true };
+    solAlvos.forEach(function (alvo) {
+      var r = _crRpc(_crUrlSolana(), 'searchAssets',
+        { ownerAddress: alvo.endereco, tokenType: 'fungible', page: 1, limit: 100, displayOptions: { showNativeBalance: true } });
+      if (!r.ok) { p('   DAS ' + _abrev(alvo.endereco) + ' ❌ ' + r.erro); das = r; return; }
+      var itens = (r.result && r.result.items) || [];
+      var fung = itens.filter(function (a) { return a.token_info && a.token_info.balance > 0; });
+      var nat = r.result && r.result.nativeBalance;
+      p('   DAS [' + (alvo.caixa || '—') + '] ' + _abrev(alvo.endereco) + ': ' + fung.length + ' token(s)' +
+        (nat ? ' · SOL nativo US$ ' + Number(nat.total_price || 0).toFixed(2) : ''));
+      fung.slice(0, 12).forEach(function (a) {
+        var ti = a.token_info, pi = ti.price_info;
+        p('     ' + (ti.symbol || (a.content && a.content.metadata && a.content.metadata.symbol) || _abrev(a.id)) +
+          ' · ' + (ti.balance / Math.pow(10, ti.decimals || 0)) +
+          (pi ? ' · US$ ' + pi.price_per_token + ' → US$ ' + Number(pi.total_price || 0).toFixed(2) : ' · sem preço'));
+      });
+    });
+    var txs = _crHttp('https://api.helius.xyz/v0/addresses/' + solAlvo.endereco + '/transactions?limit=10&api-key=' + hk);
+    if (txs.ok) {
+      var tipos = {};
+      (txs.body || []).forEach(function (t) { tipos[t.type] = (tipos[t.type] || 0) + 1; });
+      p('   últimas 10 transações por tipo: ' + JSON.stringify(tipos));
+      if (txs.body && txs.body[0]) p('   exemplo: ' + String(txs.body[0].description || txs.body[0].type).slice(0, 160));
+    } else p('   transações ❌ ' + _crFalha(txs));
+    marca('Helius DAS/transações', das.ok && txs.ok);
+  }
+
+  // ── 4. CoinGecko por contrato (token que não tem id conhecido) ───────────
+  var desconhecido = Object.keys(mintsVistos).filter(function (m) { return !mintsVistos[m]; })[0];
+  if (desconhecido) {
+    var tp = _crHttp(cgBase + '/simple/token_price/solana?contract_addresses=' + desconhecido + '&vs_currencies=brl' + cgQs);
+    p('');
+    p('4) CoinGecko por contrato (' + _abrev(desconhecido) + '): ' +
+      (tp.ok ? JSON.stringify(tp.body).slice(0, 160) : _crFalha(tp)));
+  }
+
+  // ── 5. Coin Metrics Community: MVRV e preço, e desde quando ──────────────
+  p('');
+  p('5) Coin Metrics Community (sem chave)');
+  var cmBase = 'https://community-api.coinmetrics.io/v4/timeseries/asset-metrics';
+  var cmOk = true;
+  ['btc', 'eth', 'sol'].forEach(function (a) {
+    ['CapMVRVCur', 'PriceUSD'].forEach(function (met) {
+      var fim = _crHttp(cmBase + '?assets=' + a + '&metrics=' + met + '&frequency=1d&page_size=1&paging_from=end');
+      var ini = _crHttp(cmBase + '?assets=' + a + '&metrics=' + met + '&frequency=1d&page_size=1&paging_from=start');
+      if (fim.ok && fim.body.data && fim.body.data.length) {
+        var u = fim.body.data[0], pI = ini.ok && ini.body.data && ini.body.data[0];
+        p('   ' + a + ' ' + met + ' = ' + Number(u[met]).toFixed(met === 'PriceUSD' ? 2 : 3) +
+          ' em ' + String(u.time).slice(0, 10) + ' · desde ' + (pI ? String(pI.time).slice(0, 10) : '?'));
+      } else {
+        p('   ' + a + ' ' + met + ': ' + (fim.ok ? 'sem dado' : _crFalha(fim)));
+        if (a === 'btc') cmOk = false;
+      }
+    });
+  });
+  marca('Coin Metrics (BTC)', cmOk);
+
+  // ── 6. PTAX do Banco Central (para converter USD → R$ no histórico, H6) ──
+  p('');
+  var hoje = new Date(), semana = new Date(hoje.getTime() - 7 * 864e5);
+  function mdY(d) { return Utilities.formatDate(d, FUSO, 'MM-dd-yyyy'); }
+  var pt = _crHttp("https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoDolarPeriodo(dataInicial=@i,dataFinalCotacao=@f)?@i='" +
+    mdY(semana) + "'&@f='" + mdY(hoje) + "'&$format=json&$select=cotacaoVenda,dataHoraCotacao");
+  var ptv = pt.ok && pt.body.value && pt.body.value[pt.body.value.length - 1];
+  p('6) PTAX/BCB: ' + (ptv ? 'US$ 1 = R$ ' + ptv.cotacaoVenda + ' em ' + String(ptv.dataHoraCotacao).slice(0, 10) : _crFalha(pt)));
+  marca('PTAX BCB', !!ptv);
+
+  // ── 7. Telegram (só confere o bot; não manda mensagem) ───────────────────
+  p('');
+  var tg = _prop('TELEGRAM_BOT_TOKEN');
+  if (!tg) { p('7) Telegram: ⚪ sem TELEGRAM_BOT_TOKEN'); marca('Telegram', null, 'sem token'); }
+  else {
+    var me = _crHttp('https://api.telegram.org/bot' + tg + '/getMe');
+    var up = _crHttp('https://api.telegram.org/bot' + tg + '/getUpdates');
+    var chats = {};
+    if (up.ok) (up.body.result || []).forEach(function (u) {
+      var ch = (u.message || u.channel_post || {}).chat;
+      if (ch) chats[ch.id] = ch.first_name || ch.title || '';
+    });
+    p('7) Telegram: bot ' + (me.ok ? '@' + me.body.result.username + ' ✅' : '❌ ' + _crFalha(me)) +
+      ' · fila de mensagens: ' + (up.ok ? (up.body.result || []).length + ' atualização(ões)' : '❌ ' + _crFalha(up)) +
+      ' · chats que falaram com ele: ' + (Object.keys(chats).length ? JSON.stringify(chats) : 'nenhum (mande /start ao bot)') +
+      ' · TELEGRAM_CHAT_ID ' + (_prop('TELEGRAM_CHAT_ID') ? 'configurado' : 'falta'));
+    marca('Telegram', me.ok && !!_prop('TELEGRAM_CHAT_ID'), me.ok ? (_prop('TELEGRAM_CHAT_ID') ? '' : 'falta o chat id') : 'token inválido');
+  }
+
+  p('');
+  p('=== RESUMO ===');
+  resumo.forEach(p);
+  return log.join('\n');
+}
+
+/** As carteiras cadastradas na aba CRIPTO_CARTEIRAS (vazia se não existir). */
+function _carteirasDaAba() {
+  var s = SpreadsheetApp.getActive().getSheetByName('CRIPTO_CARTEIRAS');
+  if (!s || s.getLastRow() < 2) return [];
+  return s.getRange(2, 1, s.getLastRow() - 1, 5).getDisplayValues()
+    .filter(function (l) { return l[0] && String(l[4]).toUpperCase() !== 'NAO'; })
+    .map(function (l) { return { endereco: l[0], rede: l[1], caixa: l[2], rotulo: l[3] }; });
+}
