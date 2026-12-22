@@ -451,8 +451,19 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 - **Spot × DeFi**, nesta ordem: o ajuste `TOKEN` com `classificacao` `SPOT`/`DEFI` (trocado em Cadastros ›
   Carteiras, token a token), stake líquido é DeFi, e o `modo` da carteira.
 - **Avisos:** cada nível do ALOC (classes; dentro da cripto) soma 100, conferido nos meses em que ele muda.
-- `PRIORIDADE` e `PISO` só são guardados e mostrados na H3; quem os usa é o `sugerirAporte` (H4), e o PISO
-  depende da zona de mercado (H5).
+- `PRIORIDADE` e `PISO` são usados pelo `sugerirAporte` (H4); o PISO depende da zona de mercado (H5).
+
+### Onde coloco este aporte (E3-H4)
+- `sugerirAporte(valor, al, pt, zonas)` é pura e devolve cada destino com o **porquê**. A ordem: PRIORIDADE (a
+  caixa com META recebe o % dela, limitado ao que falta), rebalanceamento **pelo aporte** nas classes e, dentro da
+  cripto, nos ativos (`repartirPorAlvo`: cada linha recebe o que falta para o alvo depois do aporte; sobrando, a
+  sobra segue o alvo), e o PISO por cima, só com o `ATIVO_REFERENCIA` (BTC) em zona ≤ `ZONA_COMPRA_P`. A soma
+  dos destinos é sempre o valor; sem ALOC, o valor vira "Sem destino". Nada é vendido.
+- Sem leitura de mercado (`zonas` = null até a H5) o piso fica inativo, e a nota diz por quê.
+- O valor padrão é o APORTE MENSAL vigente; o campo da tela simula outro sem gravar nada.
+- **Sugerido × aplicado** (`entrouNoAporte`): os cofrinhos no período do mês do app, com aplicado e resgatado
+  **à parte**. Somados, o resgate do apartamento (dez/2026) aparecia como "entrou negativo". A cripto fica "—"
+  até os movimentos das carteiras serem lidos (H7).
 
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms

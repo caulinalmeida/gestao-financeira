@@ -88,6 +88,8 @@ const alvos = [
   // E3-H3 (a política de alocação)
   'function chaveAlocValida(', 'function somasAloc(', 'const ATIVO_BASE=', 'function modoDaPosicao(',
   'function linhaAloc(', 'function alocacaoDe(',
+  // E3-H4 (onde coloco este aporte)
+  'function repartirPorAlvo(', 'function sugerirAporte(', 'function entrouNoAporte(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -113,9 +115,12 @@ const linhas = [
   extrairLinha('const MODOS_CRIPTO='),
   extrairLinha('const STAKE_LIQUIDO='),
   extrairLinha('const baseDoAtivo='),
+  extrairLinha('const ZONA_COMPRA_P='),
+  extrairLinha('const ATIVO_REFERENCIA='),
+  extrairLinha('const pctBR='),
 ].filter(Boolean);
 ok('todas as funções alvo foram encontradas', faltou.length === 0, faltou.join(', '));
-ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 17);
+ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 20);
 
 const ctx = {};
 vm.createContext(ctx);
@@ -1925,6 +1930,73 @@ console.log('\n=== 34. Política: ALOC, BANDA, PRIORIDADE, PISO, FORA ===');
   eq('sem política: ativos pelo peso, maior primeiro', sem.ativos.map(l => l.nome).join(), 'BTC,SOL,PONKE,Lançado à mão');
   eq('sem banda: estado "sem banda"', ctx.linhaAloc('X', 'X', 50, 100, 40, null).estado, 'sem banda');
   eq('dentro na borda da banda', ctx.linhaAloc('X', 'X', 50, 100, 40, 10).estado, 'dentro');
+}
+
+// ── 35. Onde coloco este aporte (E3-H4) ─────────────────────────────────────
+console.log('\n=== 35. sugerirAporte ===');
+{
+  const soma = d => d.reduce((s, x) => s + x.valor, 0);
+  const L = (chave, valor, alvo) => ({ chave, valor, alvo });
+  let r = ctx.repartirPorAlvo([L('RF', 0, 60), L('CRIPTO', 10000, 40)], 10000, 2000);
+  eq('repartir: tudo para quem está abaixo; acima do alvo não compra', JSON.stringify(r), JSON.stringify({ partes: { RF: 2000, CRIPTO: 0 }, sobra: 0 }));
+  r = ctx.repartirPorAlvo([L('RF', 6000, 60), L('CRIPTO', 4000, 40)], 10000, 1000);
+  eq('repartir: no alvo, o aporte segue o alvo', [Math.round(r.partes.RF), Math.round(r.partes.CRIPTO)].join(), '600,400');
+  r = ctx.repartirPorAlvo([L('RF', 5000, 50), L('CRIPTO', 4000, 50)], 9000, 3000);
+  eq('repartir: faltas cobertas, a sobra segue o alvo', [r.partes.RF, r.partes.CRIPTO].join(), '1000,2000');
+  r = ctx.repartirPorAlvo([L('RF', 0, 70), L('CRIPTO', 0, 30)], 0, 1000);
+  eq('repartir: carteira vazia segue o alvo', [r.partes.RF, r.partes.CRIPTO].join(), '700,300');
+  eq('repartir: só alvo 0 → sobra', ctx.repartirPorAlvo([L('BOLSA', 0, 0)], 100, 500).sobra, 500);
+  eq('repartir: sem linhas com alvo → sobra', ctx.repartirPorAlvo([L('OUTRO', 10, null)], 100, 500).sobra, 500);
+
+  const al = {
+    base: 10000, baseCripto: 8000, fora: [],
+    classes: [
+      { chave: 'RF', nome: 'Renda fixa', valor: 2000, pct: 20, alvo: 60, cor: 'a' },
+      { chave: 'CRIPTO', nome: 'Cripto', valor: 8000, pct: 80, alvo: 40, cor: 'b' },
+      { chave: 'BOLSA', nome: 'Bolsa', valor: 0, pct: 0, alvo: 0, cor: 'c' },
+    ],
+    ativos: [
+      { chave: 'CRIPTO/BTC', nome: 'BTC', valor: 3000, pct: 37.5, alvo: 60 },
+      { chave: 'CRIPTO/SOL', nome: 'SOL', valor: 5000, pct: 62.5, alvo: 40 },
+    ],
+    modo: { alvo: 15, valor: 0, base: 8000, pct: 0 },
+    prioridade: { RESERVA: 50 }, piso: { CRIPTO: 40 },
+  };
+  const pt = { caixas: [{ nome: 'Reserva', meta: 25000, falta: 9000 }, { nome: 'Hold', meta: null }] };
+  let s1 = ctx.sugerirAporte(2000, al, pt, null);
+  const D = sg => Object.fromEntries(sg.destinos.map(d => [d.chave, d]));
+  eq('prioridade: 50% para a Reserva', D(s1)['PRIORIDADE/RESERVA'].valor, 1000);
+  eq('resto pelo rebalanceamento: tudo na RF (cripto acima do alvo)', [D(s1).RF.valor, D(s1).CRIPTO.valor, D(s1).BOLSA.valor].join(), '1000,0,0');
+  ok('o porquê da cripto diz que está acima do alvo', /acima do alvo/.test(D(s1).CRIPTO.porque), D(s1).CRIPTO.porque);
+  eq('a soma dos destinos é o valor', soma(s1.destinos), 2000);
+  ok('sem zona, o piso fica inativo e diz por quê', s1.notas.some(n => /PISO CRIPTO 40%: inativo, sem leitura de mercado do BTC/.test(n)), s1.notas.join(' | '));
+
+  const s2 = ctx.sugerirAporte(2000, al, pt, { BTC: { p: 9 } });
+  eq('piso em zona de compra: 40% do resto para a cripto', [D(s2).RF.valor, D(s2).CRIPTO.valor].join(), '600,400');
+  ok('o porquê cita o piso e a zona', /pelo PISO 40%.*p9/.test(D(s2).CRIPTO.porque), D(s2).CRIPTO.porque);
+  eq('a cripto se reparte pelos ativos abaixo do alvo', D(s2).CRIPTO.filhos.map(f => f.nome + ' ' + f.valor).join(), 'BTC 400,SOL 0');
+  eq('DeFi sugerido limitado ao comprado', D(s2).CRIPTO.defi, 400);
+  eq('a soma continua o valor', Math.round(soma(s2.destinos)), 2000);
+  const s3 = ctx.sugerirAporte(2000, al, pt, { BTC: { p: 62 } });
+  ok('fora da zona de compra, piso inativo com o percentil', s3.notas.some(n => /p62/.test(n)) && D(s3).CRIPTO.valor === 0);
+
+  const pt2 = { caixas: [{ nome: 'Reserva', meta: 25000, falta: 300 }] };
+  eq('prioridade limitada ao que falta para a META', D(ctx.sugerirAporte(2000, al, pt2, null))['PRIORIDADE/RESERVA'].valor, 300);
+  const s4 = ctx.sugerirAporte(2000, al, { caixas: [{ nome: 'Reserva', meta: 25000, falta: 0 }] }, null);
+  ok('META batida: prioridade zero e o porquê diz', D(s4)['PRIORIDADE/RESERVA'].valor === 0 && /META batida/.test(D(s4)['PRIORIDADE/RESERVA'].porque));
+  eq('  e o aporte inteiro vai para as classes', D(s4).RF.valor, 2000);
+  ok('PRIORIDADE sem caixa com META vira nota', ctx.sugerirAporte(100, { ...al, prioridade: { VIAGEM: 30 } }, pt, null).notas.some(n => /VIAGEM/.test(n)));
+
+  const semPol = { ...al, classes: al.classes.map(c => ({ ...c, alvo: null })), prioridade: {}, piso: {} };
+  const s5 = ctx.sugerirAporte(1500, semPol, pt, null);
+  eq('sem ALOC: tudo "sem destino"', s5.destinos.map(d => d.chave + ' ' + d.valor).join(), 'SOBRA 1500');
+  eq('valor inválido é zero', ctx.sugerirAporte('abc', al, pt, null).valor, 0);
+
+  const mov = { caixas: { [ctx.normalize('Reserva')]: { aplicado: 1000, resgatado: 200 }, [ctx.normalize('Hold')]: { aplicado: 50, resgatado: 0 } } };
+  const conf = Object.fromEntries(ctx.entrouNoAporte(s1, mov, pt, al).map(c => [c.chave, c]));
+  eq('entrou: a caixa da prioridade, aplicado e resgatado à parte', [conf['PRIORIDADE/RESERVA'].aplicado, conf['PRIORIDADE/RESERVA'].resgatado, conf['PRIORIDADE/RESERVA'].entrou].join(), '1000,200,800');
+  eq('entrou: RF das caixas sem META', conf.RF.entrou, 50);
+  eq('entrou: cripto ainda sem leitura (null)', [conf.CRIPTO.aplicado, conf.CRIPTO.entrou].join(), ',');
 }
 
 console.log('\n' + '='.repeat(52));

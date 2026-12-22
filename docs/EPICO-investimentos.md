@@ -48,8 +48,8 @@ história.**
 | H0 | Mockup do hub, sondagem das fontes e setup das chaves | ✅ 22/12: as 7 fontes respondem e o mockup v3 foi aprovado |
 | H1 | Carteiras e saldos (Cadastros › Carteiras, `Cripto.gs`) | ✅ 22/12: publicada e validada (cadastro pelo formulário, leitura e totais por caixa) |
 | H2 | O hub do patrimônio (total, classes, variação, saúde, manual) | ✅ 22/12: publicada e validada |
-| H3 | A política de alocação (`ALOC`, `BANDA`, `PRIORIDADE`, `PISO` e `FORA` na aba `METAS`) | 🔄 Pronta no modo local, aguardando o teste e o OK |
-| H4 | "Onde coloco este aporte" (`sugerirAporte`) | — |
+| H3 | A política de alocação (`ALOC`, `BANDA`, `PRIORIDADE`, `PISO` e `FORA` na aba `METAS`) | ✅ 22/12: publicada e validada |
+| H4 | "Onde coloco este aporte" (`sugerirAporte`) | 🔄 22/12: publicada, aguardando a validação |
 | H5 | Leituras de mercado e "o que fazer hoje" (`Mercado.gs`) | — |
 | H6 | Custo e histórico (reconstrução offline, custo médio) | — |
 | H7 | Movimentos daqui para a frente e lucro realizado | — |
@@ -193,4 +193,6 @@ Daí a decisão abaixo: do lado da venda, a zona fala de risco, e quem manda rea
 | 22/12/2026 | H3: o modo spot/DeFi é da carteira (coluna `modo` na `CRIPTO_CARTEIRAS`), com troca token a token pelo ajuste `TOKEN`, e stake líquido é DeFi | O plano dizia "o padrão vem da caixa", mas caixa não é cadastro: é só um nome. A carteira é onde a decisão já mora (Risco é a carteira DeFi), e o token resolve a exceção |
 | 22/12/2026 | H3: token embrulhado e stake líquido contam no ativo de base (JitoSOL no SOL, WBTC no BTC) | O risco de preço é o do ativo de base. Contar à parte inflaria Outras |
 | 22/12/2026 | H3: zero vale como valor nos tipos da política (menos a BANDA) | "BOLSA 0" é um alvo, e "PRIORIDADE 0 a partir de junho" é como se desliga a prioridade sem apagar o passado |
+| 22/12/2026 | H4: a inclinação pela zona fica para a H5, e o piso só vale com leitura de mercado | As duas dependem da zona. Sem ela o piso fica inativo e a tela diz por quê; a função já recebe as zonas |
+| 22/12/2026 | H4: na conferência, aplicado e resgatado à parte | O resgate do apartamento caía no período de janeiro e aparecia como "entrou negativo" |
 | 22/12/2026 | Existe um piso em zona de compra (`PISO` na `METAS`), e o valor é cadastro | Com a cripto acima do alvo, o rebalanceamento puro nunca compra, nem na zona mais barata. O piso garante uma parte do aporte nela enquanto estiver barata. Ele escolheu o valor no mockup, que simulava 0, 20 e 40% |

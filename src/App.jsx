@@ -1375,7 +1375,7 @@ function linhaAloc(chave,nome,valor,base,alvo,banda,cor){
   const desvio=alvo==null?null:pct-alvo;
   const estado=alvo==null?"sem alvo":banda==null?"sem banda"
     :desvio>banda?"acima":desvio<-banda?"abaixo":"dentro";
-  return{chave,nome,valor,pct,alvo,banda,desvio,estado,cor,
+  return{chave,nome,valor,base,pct,alvo,banda,desvio,estado,cor,
     falta:alvo==null?null:alvo/100*base-valor};
 }
 
@@ -1436,6 +1436,133 @@ function alocacaoDe(pt,cr,ajustes,vig){
     temPolitica:Object.keys(aloc).length>0,
     foraDaBanda:linhas.filter(l=>l.estado==="acima"||l.estado==="abaixo"),
     prioridade:v.prioridade||{},piso:v.piso||{}};
+}
+
+// ── Onde coloco este aporte (E3-H4) ──────────────────────────────────────────
+// A zona de compra em que o PISO vale: percentil do próprio histórico (H5).
+const ZONA_COMPRA_P=35;
+const ATIVO_REFERENCIA="BTC";
+
+/**
+ * Reparte `valor` entre linhas com alvo, rebalanceando PELO APORTE (nada se
+ * vende): cada uma recebe o que falta para chegar ao alvo depois do aporte,
+ * `alvo × (base + valor) − atual`. Se a soma das faltas passa do valor, ele
+ * é dividido na proporção da falta; se sobra, a sobra segue o alvo. Linha sem
+ * alvo não recebe. Devolve {chave: R$} e o que não teve para onde ir.
+ */
+function repartirPorAlvo(linhas,base,valor){
+  const com=(linhas||[]).filter(l=>l.alvo!=null);
+  const out={};com.forEach(l=>{out[l.chave]=0;});
+  if(!(valor>0)||!com.length) return{partes:out,sobra:Math.max(0,valor||0)};
+  const falta={};let somaF=0,somaA=0;
+  com.forEach(l=>{falta[l.chave]=Math.max(0,l.alvo/100*(base+valor)-l.valor);somaF+=falta[l.chave];somaA+=l.alvo;});
+  if(somaF>=valor){
+    com.forEach(l=>{out[l.chave]=valor*falta[l.chave]/somaF;});
+    return{partes:out,sobra:0};
+  }
+  const resto=valor-somaF;
+  com.forEach(l=>{out[l.chave]=falta[l.chave]+(somaA>0?resto*l.alvo/somaA:0);});
+  return{partes:out,sobra:somaA>0?0:resto};
+}
+
+/**
+ * O aporte dividido pela política (E3-H4). Função pura, em ordem:
+ *   1. PRIORIDADE: a caixa com META recebe o % dela enquanto estiver abaixo da
+ *      meta, limitado ao que falta;
+ *   2. o resto vai para as classes pelo rebalanceamento do próprio aporte, e a
+ *      parte da cripto se reparte pelos ativos do mesmo jeito;
+ *   3. PISO: com o ativo de referência em zona de compra (≤ ZONA_COMPRA_P), a
+ *      classe recebe pelo menos o % do resto, tirado das outras na proporção;
+ *   4. o DeFi sugerido: quanto do que for para a cripto levaria o modo ao alvo.
+ * `zonas` é {ATIVO:{p}} das leituras de mercado (H5); sem ela, o piso fica
+ * inativo e a tela diz por quê. A inclinação pela zona entra com a H5.
+ *
+ * Cada destino diz o porquê. A soma dos destinos é sempre o valor.
+ */
+function sugerirAporte(valor,al,pt,zonas){
+  const v=Math.max(0,Number(valor)||0);
+  const destinos=[],notas=[];
+  let resto=v;
+  // 1. Prioridade
+  Object.entries(al.prioridade||{}).forEach(([k,pct])=>{
+    const cx=(pt?.caixas||[]).find(x=>x.meta!=null&&normalize(x.nome)===normalize(k));
+    if(!(pct>0)) return;
+    if(!cx){notas.push(`PRIORIDADE ${k}: nenhuma caixa com META com esse nome.`);return;}
+    const val=cx.falta>0?Math.min(v*pct/100,cx.falta,resto):0;
+    resto-=val;
+    destinos.push({tipo:"caixa",chave:"PRIORIDADE/"+k,nome:cx.nome,valor:val,cor:CLASSES_PATRIMONIO.RESERVA.cor,
+      porque:cx.falta>0?`PRIORIDADE ${pctBR(pct)} enquanto abaixo da META · faltam ${fmtBRL0(cx.falta)}`
+        :"META batida: PRIORIDADE inativa"});
+  });
+  // 2. Classes pelo rebalanceamento
+  const cls=al.classes||[];
+  const r=repartirPorAlvo(cls,al.base,resto);
+  const partes={...r.partes};
+  // 3. Piso em zona de compra
+  const zRef=zonas?.[ATIVO_REFERENCIA]?.p;
+  let peloPiso=null;
+  Object.entries(al.piso||{}).forEach(([k,pct])=>{
+    if(!(pct>0)||partes[k]==null) return;
+    if(zRef==null){notas.push(`PISO ${k} ${pctBR(pct)}: inativo, sem leitura de mercado do ${ATIVO_REFERENCIA}.`);return;}
+    if(zRef>ZONA_COMPRA_P){notas.push(`PISO ${k} ${pctBR(pct)}: inativo, ${ATIVO_REFERENCIA} em p${Math.round(zRef)} (vale até p${ZONA_COMPRA_P}).`);return;}
+    const min=(resto-r.sobra)*pct/100;
+    if(partes[k]>=min) return;
+    const tirar=min-partes[k];
+    const outros=Object.keys(partes).filter(x=>x!==k);
+    const somaO=outros.reduce((s,x)=>s+partes[x],0);
+    if(somaO<=0) return;
+    outros.forEach(x=>{partes[x]-=tirar*partes[x]/somaO;});
+    partes[k]=min;peloPiso={classe:k,pct,p:zRef};
+  });
+  cls.filter(l=>l.alvo!=null).forEach(l=>{
+    const val=partes[l.chave]||0;
+    const depois=al.base+resto>0?(l.valor+val)/(al.base+resto)*100:0;
+    let porque=`ALOC ${pctBR(l.alvo)} · atual ${pctBR(l.pct)}`;
+    if(peloPiso?.classe===l.chave) porque+=` · pelo PISO ${pctBR(peloPiso.pct)} (${ATIVO_REFERENCIA} p${Math.round(peloPiso.p)}, zona de compra)`;
+    else if(val<0.5) porque+=l.alvo===0?"":" · acima do alvo: o aporte não compra";
+    else porque+=` · ${pctBR(depois)} depois do aporte`;
+    const d={tipo:"classe",chave:l.chave,nome:l.nome,valor:val,cor:l.cor,porque,filhos:[]};
+    if(l.chave==="CRIPTO"&&val>0.005){
+      const ra=repartirPorAlvo(al.ativos,al.baseCripto,val);
+      const temAlvo=(al.ativos||[]).some(a=>a.alvo!=null);
+      if(temAlvo){
+        (al.ativos||[]).filter(a=>a.alvo!=null).forEach(a=>{
+          const va=ra.partes[a.chave]||0;
+          d.filhos.push({chave:a.chave,nome:a.nome,valor:va,
+            porque:`alvo ${pctBR(a.alvo)} da cripto · atual ${pctBR(a.pct)}${va<0.5?" · acima do alvo":""}`});
+        });
+      }else notas.push("Cripto sem ALOC por ativo: o valor fica na classe.");
+      if(al.modo?.alvo!=null){
+        const alvoDefi=al.modo.alvo/100*(al.modo.base+val)-al.modo.valor;
+        d.defi=Math.max(0,Math.min(val,alvoDefi));
+      }
+    }
+    destinos.push(d);
+  });
+  if(r.sobra>0.005) destinos.push({tipo:"sobra",chave:"SOBRA",nome:"Sem destino",valor:r.sobra,cor:CLASSES_PATRIMONIO.OUTRO.cor,
+    porque:cls.some(l=>l.alvo!=null)?"as classes com alvo somam 0%":"sem ALOC por classe: cadastre a política"});
+  return{valor:v,destinos,notas,peloPiso};
+}
+
+/**
+ * O que de fato entrou no período, para conferir contra o sugerido: os
+ * cofrinhos pelo OF_INVEST_MOV (líquido, por caixa). A cripto entra quando os
+ * movimentos dela forem lidos (H7): até lá, null.
+ */
+function entrouNoAporte(sug,mov,pt,al){
+  const porCaixa=k=>mov?.caixas?.[normalize(k)]||{aplicado:0,resgatado:0};
+  const foraK=new Set((al?.fora||[]).map(x=>normalize(x.nome)));
+  return(sug?.destinos||[]).map(d=>{
+    let cs=null;
+    if(d.tipo==="caixa") cs=[porCaixa(d.nome)];
+    else if(d.chave==="RF") cs=[...(pt?.caixas||[]).filter(x=>x.meta==null&&!foraK.has(normalize(x.nome))&&x.nome!==SEM_CAIXA)
+      .map(x=>porCaixa(x.nome)),porCaixa("")];
+    // Aplicado e resgatado à parte: um resgate no período (o apartamento, em
+    // dez/2026) é outro evento, e somado viraria "entrou negativo".
+    const aplicado=cs?cs.reduce((s,c)=>s+c.aplicado,0):null;
+    const resgatado=cs?cs.reduce((s,c)=>s+c.resgatado,0):null;
+    return{chave:d.chave,nome:d.nome,sugerido:d.valor,aplicado,resgatado,entrou:cs?aplicado-resgatado:null};
+  });
 }
 
 /**
@@ -4394,12 +4521,104 @@ function CardAlocacao({al,pt,onIr}){
 }
 
 /**
+ * Onde coloco este aporte (E3-H4): o valor (o APORTE MENSAL vigente, editável
+ * para simular) dividido pela política, com o porquê de cada destino, e a
+ * conferência do que de fato entrou no mês do app.
+ */
+function CardAporte({al,pt,mov,periodo,aporte,onIr}){
+  const [txt,setTxt]=useState("");
+  const valor=txt.trim()?parseBRL(txt):(aporte?.valor||0);
+  const sug=sugerirAporte(valor,al,pt,null);
+  const conf=entrouNoAporte(sug,mov,pt,al);
+  const pctDe=v=>sug.valor>0?v/sug.valor*100:0;
+  const linha=(d,filho)=>(
+    <div key={d.chave} className={cn("py-2",filho?"pl-5":"border-b border-gf-border-soft last:border-b-0",
+      d.valor<0.5&&"opacity-60")}>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3">
+        <span className={cn("flex min-w-0 items-center gap-1.5",filho?"text-body":"text-strong font-semibold")}>
+          {!filho&&<PontoCor cor={d.cor}/>}<span className="truncate">{d.nome}</span>
+        </span>
+        <span className={cn("text-right tabular-nums",filho?"text-body":"text-strong font-bold")}>
+          {fmtBRL0(d.valor)} <span className="text-meta font-normal text-gf-text-dim">{pctBR(pctDe(d.valor))}</span>
+        </span>
+      </div>
+      {!filho&&(
+        <div className="mt-1 h-1.5 rounded-full bg-gf-surface-alt" aria-hidden="true">
+          <span className="block h-full rounded-full" style={{width:Math.min(100,pctDe(d.valor))+"%",background:d.cor}}/>
+        </div>
+      )}
+      <div className="mt-0.5 text-meta text-gf-text-dim tabular-nums">{d.porque}</div>
+      {d.filhos?.map(x=>linha(x,true))}
+      {d.defi>0.5&&<div className="pl-5 text-meta text-gf-text-dim tabular-nums">
+        DeFi: {pctBR(al.modo.pct)} da cripto contra alvo {pctBR(al.modo.alvo)} → até {fmtBRL0(d.defi)} do comprado pode ir para stake
+      </div>}
+    </div>
+  );
+  return(
+    <div className={CARTAO_E2}>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <Rotulo>Aporte</Rotulo>
+            <input value={txt} inputMode="decimal" aria-label="Valor do aporte"
+              placeholder={aporte?fmtBRL0(aporte.valor):"R$ 0"} onChange={e=>setTxt(e.target.value)}
+              className="w-32 rounded-lg border border-gf-border bg-gf-surface-alt px-2.5 py-1.5 text-body tabular-nums"/>
+            <span className="text-meta text-gf-text-muted">
+              {txt.trim()?<button onClick={()=>setTxt("")} className="gf-btn text-gf-teal-600">voltar ao APORTE MENSAL</button>
+                :aporte?`APORTE MENSAL vigente · digite outro valor para simular`:"sem APORTE MENSAL: digite um valor"}
+            </span>
+          </div>
+          <div className="mt-2">
+            {sug.destinos.length?sug.destinos.filter(d=>!(d.tipo==="classe"&&d.valor<0.5&&al.classes.find(l=>l.chave===d.chave)?.alvo===0)).map(d=>linha(d,false))
+              :<p className="my-2 text-small text-gf-text-muted">Sem política cadastrada: o aporte não tem para onde ir.</p>}
+          </div>
+          {sug.notas.length>0&&(
+            <div className="mt-2 flex flex-col gap-0.5">
+              {sug.notas.map((n,i)=><span key={i} className="text-meta text-gf-text-muted">{n}</span>)}
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 border-gf-border-soft max-md:border-t max-md:pt-3 md:border-l md:pl-4">
+          <Rotulo>Sugerido × entrou</Rotulo>
+          <div className="mt-0.5 text-meta text-gf-text-muted">{dataCurta(periodo.ini)} a {dataCurta(periodo.fim)} · cofrinhos pelo Open Finance</div>
+          <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 gap-y-1.5 text-small tabular-nums">
+            <span className="text-micro font-bold tracking-wide text-gf-text-muted uppercase">Destino</span>
+            <span className="text-right text-micro font-bold tracking-wide text-gf-text-muted uppercase">Sugerido</span>
+            <span className="text-right text-micro font-bold tracking-wide text-gf-text-muted uppercase">Aplicado</span>
+            {conf.filter(c=>!(c.sugerido<0.5&&!c.aplicado&&al.classes.find(l=>l.chave===c.chave)?.alvo===0)).map(c=>(
+              <div key={c.chave} className="contents">
+                <span className="min-w-0 truncate text-gf-text-dim">{c.nome}</span>
+                <span className="text-right">{fmtBRL0(c.sugerido)}</span>
+                <span className="text-right font-semibold">{c.aplicado==null?<span className="font-normal text-gf-text-muted">—</span>:fmtBRL0(c.aplicado)}</span>
+                {c.resgatado>0.5&&<span className="col-span-3 -mt-1 text-right text-meta text-gf-text-muted">resgatado no período: {fmtBRL0(c.resgatado)}</span>}
+              </div>
+            ))}
+          </div>
+          {conf.some(c=>c.entrou==null)&&(
+            <p className="mt-2 mb-0 text-meta text-gf-text-muted">A entrada na cripto aparece quando os movimentos das carteiras forem lidos.</p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t border-gf-border-soft pt-2.5 text-meta text-gf-text-dim tabular-nums">
+            {Object.entries(al.prioridade).filter(([,v])=>v>0).map(([k,v])=><span key={k}>PRIORIDADE {k} <b className="text-gf-text">{pctBR(v)}</b></span>)}
+            {al.classes.filter(l=>l.alvo!=null).map(l=><span key={l.chave}>ALOC {l.chave} <b className="text-gf-text">{pctBR(l.alvo)}</b></span>)}
+            {Object.entries(al.piso).filter(([,v])=>v>0).map(([k,v])=><span key={k}>PISO {k} <b className="text-gf-text">{pctBR(v)}</b></span>)}
+            <button onClick={()=>onIr("planoCad")} className="gf-btn inline-flex items-center gap-0.5 text-gf-teal-600">
+              Política<ChevronRight className="size-3.5"/>
+            </button>
+          </div>
+          <p className="mt-2 mb-0 text-meta text-gf-text-muted">Rebalanceia só pelo aporte: nada é vendido. A inclinação pela zona de mercado entra com as leituras de mercado.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Investimentos (E3-H2): o hub do patrimônio. Estrutura do mockup v3 aprovado:
  * KPIs no topo, cada um levando à sua seção, e seções numeradas que usam o
  * resultado da anterior. Tom de dashboard técnico. Mercado (H5) e o aporte
  * (H4) entram como seções novas; os alertas (H8) ficam em Cadastros.
  */
-function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile,alocacao:al}){
+function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile,alocacao:al,aporte}){
   const st=status||{};
   const posicoes=cr.carteiras.filter(c=>c.ativa).flatMap(c=>c.avaliadas);
   const v1=variacaoCripto(posicoes,precos,1),v7=variacaoCripto(posicoes,precos,7),v30=variacaoCripto(posicoes,precos,30);
@@ -4417,6 +4636,9 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
   const teveResgate=r.mov.resgatado>0.005;
   const ir=id=>document.getElementById(id)?.scrollIntoView({behavior:"smooth",block:"start"});
   const alCripto=al.classes.find(l=>l.chave==="CRIPTO");
+  const sugKpi=sugerirAporte(aporte?.valor||0,al,pt,null);
+  const kpiAp=sugKpi.destinos.filter(d=>d.valor>=0.5).sort((a,b)=>b.valor-a.valor)
+    .map(d=>({n:d.tipo==="caixa"?d.nome:d.chave==="SOBRA"?"sem destino":d.nome,p:Math.round(d.valor/sugKpi.valor*100)}));
   const quando=v=>v?tempoRelativo(v):"nunca";
 
   const kpis=[
@@ -4430,8 +4652,10 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
           ?<span className="text-gf-amber-600">{al.foraDaBanda.length} fora da banda</span>:"dentro da banda"}</>}
       :{id:"inv-2",n:2,k:"Concentração",v:`${pctBR(pctCripto)} cripto`,
         d:top?`maior ativo: ${top.simbolo} ${pctBR(top.peso)} da cripto`:"sem cripto"},
-    {id:"inv-3",n:3,k:"Posições",v:`${pt.caixas.length} ${pt.caixas.length===1?"caixa":"caixas"}`,
-      d:`${ativos.length} ${ativos.length===1?"ativo":"ativos"} cripto · ${ativas} ${ativas===1?"carteira":"carteiras"}`},
+    {id:"inv-3",n:3,k:aporte?`Aporte ${fmtBRL0(aporte.valor)}`:"Aporte",
+      v:kpiAp[0]?`${kpiAp[0].n} ${kpiAp[0].p}%`:"—",
+      d:!aporte?"sem APORTE MENSAL vigente":!al.temPolitica?"cadastre a política"
+        :kpiAp.length>1?kpiAp.slice(1).map(x=>`${x.n} ${x.p}%`).join(" · "):"pela política"},
   ];
 
   return(
@@ -4574,7 +4798,11 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
         <div id="inv-2b" className="scroll-mt-16"><CardAlocacao al={al} pt={pt} onIr={onIr}/></div>
       </Capitulo>
 
-      <Capitulo id="inv-3" n={3} titulo="Posições" sub="por caixa e por ativo">
+      <Capitulo id="inv-3" n={3} titulo="Aporte" sub="PRIORIDADE → rebalanceamento pelo aporte → PISO · o porquê de cada destino">
+        <CardAporte al={al} pt={pt} mov={r.mov} periodo={r.periodo} aporte={aporte} onIr={onIr}/>
+      </Capitulo>
+
+      <Capitulo id="inv-4" n={4} titulo="Posições" sub="por caixa e por ativo">
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           <div className={cn(CARTAO_E2,"flex flex-col")}>
             <Rotulo>Caixas</Rotulo>
@@ -6607,7 +6835,8 @@ export default function App(){
         {tela==="invest"&&(
           <TelaInvest patrimonio={patrimonio} cr={crInfo} precos={crPrecos} hist={crHist} carteiras={carteiras}
             ajustes={ajustes} reserva={reserva} manual={patManual} onManual={salvarPatManual}
-            status={ofStatus} onIr={irParaAlvo} isMobile={isMobile} alocacao={alocacao}/>
+            status={ofStatus} onIr={irParaAlvo} isMobile={isMobile} alocacao={alocacao}
+            aporte={metasVigentes(metas,mesRef).aporte}/>
         )}
 
         {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}
