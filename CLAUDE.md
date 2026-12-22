@@ -117,7 +117,7 @@ debounce; relê-las apagaria uma edição recente (seção 31 do `qa-app.cjs`).
 
 > **Meu Pluggy recusa o PATCH** com `400 MeuPluggy item cant be updated`. O item vem com `clientUserId: my-pluggy:<email>` e `connector: Itaú #601` — o prefixo `my-pluggy:` é o que o marca como pertencente àquela aplicação. É restrição de **autorização**, não impedimento técnico: o item pertence à aplicação Meu Pluggy e nossa `clientId` é outra aplicação, com leitura mas sem escrita sobre ele. Verificado na prática — pelo site do Meu Pluggy a mesma atualização roda **sem pedir senha**, o widget abre com o CPF preenchido e coleta em ~1 min.
 >
-> **Caminho manual:** `https://meu.pluggy.ai/connections/<itemId>` → botão **Atualizar** → voltar ao app e clicar 🔄. O app monta esse link sozinho na faixa de aviso quando o dado passa de 24h.
+> **Caminho manual:** `https://meu.pluggy.ai/connections/<itemId>` → botão **Atualizar**. Desde 22/12/2026 o resto é sozinho: o webhook dispara o sync e o app relê sem F5. O app monta esse link na tela Conexão e na faixa de aviso quando o dado passa de 24h. O Meu Pluggy virou **Pluggy Passport** em dez/2026; o link com o `itemId` da nossa aplicação continua abrindo a conexão (conferido), embora o Passport use outro ID para ela no webhook.
 >
 > **Widget do Pluggy Connect embutido no app: descartado, medido.** A ideia era `POST /connect_tokens` + widget em modo update, para atualizar sem sair do app.
 >

@@ -2040,7 +2040,10 @@ function BarraOpenFinance({temOF,ultimoSync,pluggyEm,erroSync,conciliacao,fatura
             pequeno demais no celular. No desktop fica como estava. */}
         <div style={{display:"flex",gap:6}}>
           <Btn small onClick={onCartoes} style={{minHeight:isMobile?40:undefined}}>💳 Cartões</Btn>
+          {/* Reserva: o normal é o webhook do Pluggy disparar o sync sozinho.
+              Serve para quando um aviso se perder. */}
           <Btn small active onClick={onAtualizar} disabled={pedindoSync}
+            title="Relê o Pluggy agora (em até 5 min). Normalmente não é preciso: o Pluggy avisa sozinho."
             style={{minHeight:isMobile?40:undefined}}>
             {pedindoSync?"Pedindo…":"🔄 Atualizar"}
           </Btn>
@@ -2065,13 +2068,14 @@ function BarraOpenFinance({temOF,ultimoSync,pluggyEm,erroSync,conciliacao,fatura
                 style={{fontSize:"var(--fs-meta)",padding:"6px 12px",borderRadius:8,fontWeight:700,
                   textDecoration:"none",background:C.amber600,color:"#241A05",
                   border:`1px solid ${C.amber600}`}}>
-                ↗ Atualizar {it.nome} no Meu Pluggy
+                ↗ Atualizar {it.nome} no Pluggy Passport
               </a>
             ))}
           </div>
           <div style={{marginTop:8,opacity:0.85}}>
             Lá tem o botão <strong>Atualizar</strong>: não pede senha, coleta
-            sozinho em cerca de 1 min. Depois volte aqui e clique em 🔄.
+            sozinho em cerca de 1 min. O app recebe o resultado em alguns minutos,
+            sem precisar clicar em nada aqui.
           </div>
         </div>
       )}
@@ -5446,14 +5450,14 @@ export default function App(){
           <>
             <div className={cn(CARTAO_E2,"mb-3.5")}>
               <div className="text-strong font-semibold">Conexão com o banco</div>
-              <div className="text-small text-gf-text-dim">Três saltos até o número chegar aqui. Só o do meio é nosso.</div>
+              <div className="text-small text-gf-text-dim">Três saltos até o número chegar aqui. Os dois últimos são automáticos.</div>
               <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-3">
                 {[
                   {t:"Banco → Pluggy",s:pluggyEm?`O Pluggy leu o banco ${tempoRelativo(pluggyEm)}`:"Sem registro",
-                    ok:hBanco!==null&&hBanco<24,nota:"No ritmo do Pluggy: daqui não dá para forçar."},
+                    ok:hBanco!==null&&hBanco<24,nota:"Sozinho, 1× por dia de madrugada. Para forçar: Atualizar no Passport."},
                   {t:"Pluggy → planilha",s:ultimoSync?`Sincronizado ${tempoRelativo(ultimoSync)}`:"Nunca sincronizado",
-                    ok:!erroSync&&horasDesde(ultimoSync)!==null&&horasDesde(ultimoSync)<12,nota:"O Apps Script, 4 vezes por dia."},
-                  {t:"Planilha → app",s:"Lido ao abrir o app",ok:true,nota:"Recarregue a página para ler de novo."},
+                    ok:!erroSync&&horasDesde(ultimoSync)!==null&&horasDesde(ultimoSync)<12,nota:"O Pluggy avisa quando lê o banco; o sync roda em até 5 min."},
+                  {t:"Planilha → app",s:"Automático",ok:true,nota:"O app relê ao voltar para a aba e a cada 2 min."},
                 ].map(p=>(
                   <div key={p.t} className="min-w-0 rounded-[11px] border border-gf-border-soft p-3">
                     <div className={cn("flex items-center gap-1.5 text-small font-semibold",p.ok?"text-gf-green-600":"text-gf-amber-600")}>
@@ -5469,8 +5473,8 @@ export default function App(){
                   Para buscar as compras de hoje:{" "}
                   {conexoes.map(it=>(
                     <a key={it.itemId} href={linkMeuPluggy(it.itemId)} target="_blank" rel="noreferrer"
-                      className="text-gf-teal-600">atualizar {it.nome} no Meu Pluggy ↗</a>
-                  ))}, depois "Atualizar" abaixo.
+                      className="text-gf-teal-600">atualizar {it.nome} no Pluggy Passport ↗</a>
+                  ))}. O app recebe sozinho em alguns minutos.
                 </p>
               )}
             </div>
