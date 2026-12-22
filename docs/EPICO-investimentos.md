@@ -50,8 +50,8 @@ história.**
 | H2 | O hub do patrimônio (total, classes, variação, saúde, manual) | ✅ 22/12: publicada e validada |
 | H3 | A política de alocação (`ALOC`, `BANDA`, `PRIORIDADE`, `PISO` e `FORA` na aba `METAS`) | ✅ 22/12: publicada e validada |
 | H4 | "Onde coloco este aporte" (`sugerirAporte`) | ✅ 22/12: publicada e validada |
-| H5 | Leituras de mercado e "o que fazer hoje" (`Mercado.gs`) | 🔄 22/12: publicada, aguardando a validação |
-| H6 | Custo e histórico (reconstrução offline, custo médio) | — |
+| H5 | Leituras de mercado e "o que fazer hoje" (`Mercado.gs`) | ✅ 22/12 |
+| H6 | Custo e histórico (reconstrução offline, custo médio) | 🔄 22/12: publicada, aguardando a validação |
 | H7 | Movimentos daqui para a frente e lucro realizado | — |
 | H8 | Avisos no Telegram | — |
 | H9 | Bolsa (só quando houver conta) | — |
@@ -198,4 +198,7 @@ Daí a decisão abaixo: do lado da venda, a zona fala de risco, e quem manda rea
 | 22/12/2026 | H5: a zona é o percentil do indicador principal só (MVRV no BTC e no ETH, preço / topo na SOL); o segundo indicador aparece para conferir | O mockup misturava (SOL p21 era a média dos dois). Um indicador decide, e a regra fica explicável. A SOL sai p23 |
 | 22/12/2026 | H5: a inclinação é cadastro (`INCLINACAO CRIPTO` na `METAS`) e só mexe no aporte | O alvo cadastrado continua sendo a referência da banda; a zona só desloca para onde vai o dinheiro novo |
 | 22/12/2026 | H5: o mercado é relido 1× por dia, no primeiro sync e às 23h | A série é diária. Reler a cada sync (webhook, botão) seria à toa |
+| 22/12/2026 | H6: as transações passadas da blockchain ficam fora do ledger | Binance (R$ exato) + Delta (US$ × PTAX) já explicam o custo; saída faltando não muda o médio, e compra faltando aparece na cobertura. A leitura da blockchain entra na H7, daqui para a frente |
+| 22/12/2026 | H6: JitoSOL usa o custo do SOL, pela quantidade equivalente em valor | Stake líquido é SOL convertido; sem isso a caixa Cauã ficava sem custo |
+| 22/12/2026 | H6: a troca de 05/12/2026 entra como ajuste inferido (`cripto-ajustes.csv`) | O Transaction History da Binance parou em fev/2026; depósitos e saque daquele dia dizem quanto entrou e saiu |
 | 22/12/2026 | Existe um piso em zona de compra (`PISO` na `METAS`), e o valor é cadastro | Com a cripto acima do alvo, o rebalanceamento puro nunca compra, nem na zona mais barata. O piso garante uma parte do aporte nela enquanto estiver barata. Ele escolheu o valor no mockup, que simulava 0, 20 e 40% |

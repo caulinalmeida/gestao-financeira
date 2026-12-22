@@ -521,7 +521,7 @@ function exportarAbasDoApp() {
               'OF_TRANSACOES', 'OF_CARTOES', 'OF_FATURAS', 'OF_AJUSTES', 'METAS',
               'OF_STATUS', 'PESSOAS', 'CHECKLIST_PAGO',
               'OF_INVESTIMENTOS', 'OF_INVEST_HIST', 'OF_INVEST_MOV',
-              'CRIPTO_CARTEIRAS', 'CR_POSICOES', 'CR_PRECOS', 'CR_HIST', 'PATRIMONIO_MANUAL', 'MERCADO'];
+              'CRIPTO_CARTEIRAS', 'CR_POSICOES', 'CR_PRECOS', 'CR_HIST', 'PATRIMONIO_MANUAL', 'MERCADO', 'CR_MOV'];
   var out = {};
   abas.forEach(function (n) {
     var a = ss.getSheetByName(n);

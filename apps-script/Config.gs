@@ -187,6 +187,16 @@ var ABA_CR_HIST       = 'CR_HIST';
 var COLS_CR_HIST      = ['data','endereco','chain','token','simbolo','qtd','valor_brl','atualizado_em'];
 var CR_VALOR_MIN_BRL  = 1;
 
+// O histórico de custo (E3-H6): compras, vendas, taxas e o PIX que entrou na
+// corretora. Escrita por este script (importarHistoricoCripto, a partir do
+// ledger que o scripts/cripto-historico.cjs monta offline; na H7, também pelo
+// sync). O app lê e calcula o custo médio. `origem` separa o que veio do
+// histórico (HISTORICO) do que o sync vai ler da blockchain; `fonte` diz de
+// onde (BINANCE, DELTA, MANUAL). qtd e valores vão como texto em notação JS.
+var ABA_CR_MOV   = 'CR_MOV';
+var COLS_CR_MOV  = ['mov_id','data','ativo','tipo','qtd','valor_brl','valor_usd','fonte','origem','ref','obs','atualizado_em'];
+var TIPOS_CR_MOV = ['APORTE','RESGATE','COMPRA','VENDA','TAXA','ENTRADA','SAIDA'];
+
 // O que é pontual e não tem leitura automática: posição de LP, ativo sem
 // preço, bolsa até haver Open Finance (E3-H2). Escrita pelo APP, na tela
 // Investimentos. `classe` é RF, CRIPTO, BOLSA ou OUTRO; `atualizado` é a data

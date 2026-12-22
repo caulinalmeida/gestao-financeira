@@ -909,6 +909,90 @@ console.log('\n=== 14. Mercado: indicador, percentil, estatística ===');
   ok('o mercado só escreve na aba MERCADO', !/_gravarObjetos\((?!ABA_MERCADO)/.test(fs.readFileSync(path.join(DIR, 'Mercado.gs'), 'utf8')));
 }
 
+console.log('\n=== 15. Histórico de custo da cripto (CR_MOV, E3-H6) ===');
+{
+  const S = sandbox;
+  eqArr('CR_MOV: contrato de colunas', S.COLS_CR_MOV,
+    ['mov_id', 'data', 'ativo', 'tipo', 'qtd', 'valor_brl', 'valor_usd', 'fonte', 'origem', 'ref', 'obs', 'atualizado_em']);
+  const L = (id, data, ativo, tipo, qtd, brl, origem) => [id, data, ativo, tipo, qtd, brl, '', 'BINANCE', origem == null ? 'HISTORICO' : origem, '', ''];
+  ok('linha válida', S._hcLinha(L('a', '2024-01-01T00:00:00Z', 'SOL', 'COMPRA', '2.09e-8', '10')).obj.qtd === '2.09e-8');
+  ok('APORTE não precisa de qtd', !!S._hcLinha(L('a', '2024-01-01T00:00:00Z', 'BRL', 'APORTE', '', '100')).obj);
+  ok('recusa tipo desconhecido', /tipo/.test(S._hcLinha(L('a', '2024-01-01T00:00:00Z', 'SOL', 'SWAP', '1', '')).erro));
+  ok('recusa data que não é ISO', /ISO/.test(S._hcLinha(L('a', '01/01/2024', 'SOL', 'COMPRA', '1', '')).erro));
+  ok('recusa qtd zero em COMPRA', /qtd/.test(S._hcLinha(L('a', '2024-01-01T00:00:00Z', 'SOL', 'COMPRA', '0', '1')).erro));
+  ok('recusa número inválido', /número/.test(S._hcLinha(L('a', '2024-01-01T00:00:00Z', 'SOL', 'COMPRA', '1', '1,5')).erro));
+  ok('recusa linha curta', /colunas/.test(S._hcLinha(['a', 'b']).erro));
+  const o = (id, data, origem) => ({ mov_id: id, data, origem });
+  const atuais = [o('h1', '2024-01-01', 'HISTORICO'), o('s1', '2027-01-02', 'SYNC'), o('h2', '2024-02-01', 'HISTORICO')];
+  eqArr('parte 0: troca o histórico, mantém as outras origens, ordem por data',
+    S._hcMesclar(atuais, [o('h3', '2024-03-01', 'HISTORICO')], 0).map(x => x.mov_id), ['h3', 's1']);
+  eqArr('parte > 0: acrescenta; o mesmo mov_id substitui',
+    S._hcMesclar(atuais, [o('h2', '2024-02-05', 'HISTORICO'), o('h4', '2023-12-01', 'HISTORICO')], 1).map(x => x.mov_id + x.data.slice(-2)), ['h401', 'h101', 'h205', 's102']);
+  const hc = fs.readFileSync(path.join(DIR, 'CriptoHistorico.gs'), 'utf8');
+  ok('o import só escreve no CR_MOV, com lock', !/_gravarObjetos\((?!ABA_CR_MOV)/.test(hc) && /LockService/.test(hc));
+  ok('garantirAbas cria o CR_MOV', /aba\(ABA_CR_MOV,\s*COLS_CR_MOV\)/.test(fs.readFileSync(path.join(DIR, 'Sheets.gs'), 'utf8')));
+  ok('o snapshot do modo local leva o CR_MOV', /'CR_MOV'\]/.test(fs.readFileSync(path.join(DIR, 'Diagnostico.gs'), 'utf8')));
+}
+
+console.log('\n=== 16. Ledger offline (scripts/cripto-historico.cjs) ===');
+{
+  const H = require(path.join(__dirname, 'cripto-historico.cjs'));
+  eqArr('CSV com aspas, vírgula e aspas dobradas', H.lerCsv('a,"b,c","d""e"\r\n1,2,3\n'), [['a', 'b,c', 'd"e'], ['1', '2', '3']]);
+  eq('Binance (UTC−3) → ISO em UTC', H.binanceParaIso('2024-03-28 13:36:04'), '2024-03-28T16:36:04Z');
+  eqArr('símbolo do Delta', ['SOL* (Solana)', 'PONKE (PONKE)', 'VIRTUAL* (Virtuals Protocol)'].map(H.simboloDelta), ['SOL', 'PONKE', 'VIRTUAL']);
+  eq('o ledger e o CR_MOV têm as mesmas colunas', H.COLS_LEDGER.join(), sandbox.COLS_CR_MOV.slice(0, 11).join());
+  eq('os tipos do ledger são os do CR_MOV', H.TIPOS.join(), sandbox.TIPOS_CR_MOV.join());
+
+  const p = (t, moeda, qtd) => ({ data: t, moeda, qtd });
+  const { trocas, soltas } = H.parearConverts([
+    p('2024-01-01T10:00:01Z', 'BRL', -100), p('2024-01-01T10:00:00Z', 'SOL', 1),   // pernas fora de ordem
+    p('2024-01-01T10:00:30Z', 'ETH', 0.1), p('2024-01-01T10:00:31Z', 'BRL', -200),  // a um segundo
+    p('2024-01-01T11:00:00Z', 'BTC', 0.001),                                         // sozinha
+  ]);
+  eq('converts: pareia pelo tempo, em qualquer ordem', trocas.map(t => t.sai.moeda + '→' + t.entra.moeda).join(), 'BRL→SOL,BRL→ETH');
+  eq('converts: perna sem par vira aviso', soltas.length, 1);
+
+  const tx = [['User ID', 'Time', 'Account', 'Operation', 'Coin', 'Change', 'Remark'],
+    ['1', '2024-01-01 10:00:00', 'Spot', 'Deposit', 'BRL', '1000', ''],
+    ['1', '2024-01-01 10:01:00', 'Spot', 'Binance Convert', 'BRL', '-500', ''],
+    ['1', '2024-01-01 10:01:01', 'Spot', 'Binance Convert', 'SOL', '1', ''],
+    ['1', '2024-01-02 10:00:00', 'Spot', 'Binance Convert', 'USDT', '-100', ''],
+    ['1', '2024-01-02 10:00:00', 'Spot', 'Binance Convert', 'BTC', '0.002', ''],
+    ['1', '2024-01-03 10:00:00', 'Spot', 'Binance Convert', 'SOL', '-0.5', ''],
+    ['1', '2024-01-03 10:00:00', 'Spot', 'Binance Convert', 'BRL', '300', ''],
+    ['1', '2024-01-04 10:00:00', 'Spot', 'Fiat Withdraw', 'BRL', '-300', ''],
+    ['1', '2024-01-04 11:00:00', 'Spot', 'Withdraw', 'SOL', '-0.5', ''],
+  ];
+  const saq = [['Time', 'Coin', 'Network', 'Amount', 'Fee', 'Address', 'TXID', 'Status'], ['2024-01-04 11:00:00', 'SOL', 'SOL', '0.49', '0.01', '', '', 'Completed']];
+  const b = H.movsBinance(tx, saq, []);
+  const T = b.movs.map(m => m.tipo + ' ' + m.ativo + ' ' + (m.qtd === '' ? '' : m.qtd) + ' ' + m.valor_brl + ' ' + m.valor_usd).sort();
+  eqArr('Binance: aporte, resgate, compra em R$, venda em R$, troca por stablecoin, taxa do saque', T, [
+    'APORTE BRL  1000 ', 'COMPRA BTC 0.002  100', 'COMPRA SOL 1 500 ', 'RESGATE BRL  300 ', 'TAXA SOL 0.01  ', 'VENDA SOL 0.5 300 ', 'VENDA USDT 100  100']);
+  ok('Binance: saque de cripto para carteira própria é neutro (só a taxa)', !b.movs.some(m => m.tipo === 'SAIDA'));
+
+  const delta = [['Date', 'Way', 'Base amount', 'Base currency (name)', 'Base type', 'Quote amount', 'Quote currency'],
+    ['2024-01-01T13:01:00.000Z', 'BUY', '1.002', 'SOL* (Solana)', 'CRYPTO', '90', 'USD'],     // repete a Binance (0,2%)
+    ['2024-01-05T13:00:00.000Z', 'BUY', '1000', 'PONKE (PONKE)', 'CRYPTO', '50', 'USD'],      // troca na carteira
+    ['2024-01-06T13:00:00.000Z', 'BUY', '1.5', 'SOL* (Solana)', 'CRYPTO', '150', 'USD'],      // outra, não é a da Binance
+  ];
+  const d = H.movsDelta(delta, b.movs);
+  eq('Delta: a linha que repete a Binance sai', d.duplicadas.length + ' ' + d.movs.map(m => m.ativo).join(), '1 PONKE,SOL');
+  const tabela = { '2024-01-04': 5, '2024-01-05': 5.1 };
+  eq('PTAX: fim de semana usa o último dia útil', H.ptaxDoDia(tabela, '2024-01-06T13:00:00Z'), 5.1);
+  eq('PTAX: antes da tabela não há', H.ptaxDoDia(tabela, '2024-01-01'), null);
+  const v = H.valorar(d.movs, tabela);
+  eq('valorar: US$ × PTAX do dia, e diz qual', v[0].valor_brl + ' | ' + v[0].obs, '255 | US$ × PTAX 5.1000');
+  eq('valorar: não mexe no que já tem R$', H.valorar([{ tipo: 'COMPRA', valor_brl: 10, valor_usd: 1, data: '2024-01-05', obs: '' }], tabela)[0].valor_brl, 10);
+  eq('id estável', H.idMov('BINANCE', b.movs[0]), H.idMov('BINANCE', { ...b.movs[0] }));
+  const aj = H.movsAjustes([['data', 'ativo', 'tipo', 'qtd', 'valor_brl', 'valor_usd', 'obs'], ['2026-12-05', 'btc', 'COMPRA', '0.006', '', '271', 'inferido'], ['2026-12-05', 'x', 'SWAP', '1', '', '', '']]);
+  eq('ajuste à mão: data só com o dia vira meio-dia UTC; tipo estranho vira aviso', aj.movs[0].data + ' ' + aj.movs[0].ativo + ' ' + aj.avisos.length, '2026-12-05T12:00:00Z BTC 1');
+  const r = H.resumir([...b.movs, ...v].map(m => ({ ...m, valor_brl: m.valor_brl === '' && m.valor_usd !== '' ? m.valor_usd * 5 : m.valor_brl })));
+  eq('resumo: o PIX líquido', r.aportado - r.resgatado, 700);
+  const src = fs.readFileSync(path.join(__dirname, 'cripto-historico.cjs'), 'utf8');
+  ok('o script não tem endereço nem TXID', !/0x[0-9a-fA-F]{40}|\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|bc1[0-9a-z]{20,}/.test(src));
+  ok('o ledger sai em docs/privado (ignorada pelo git)', /'docs', 'privado', 'cripto-ledger\.csv'/.test(src));
+}
+
 console.log('\n' + '='.repeat(52));
 console.log('RESULTADO: ' + passes + ' passaram, ' + falhas + ' falharam');
 console.log('='.repeat(52));

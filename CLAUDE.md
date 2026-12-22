@@ -81,7 +81,7 @@ O app faz `clear + append` total do que é dele; o Apps Script faz o mesmo do qu
 | Aba | Escritor |
 |---|---|
 | `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS`, `CRIPTO_CARTEIRAS`, `PATRIMONIO_MANUAL` | **o app** |
-| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV`, `CR_POSICOES`, `CR_PRECOS`, `CR_HIST`, `MERCADO` | **o Apps Script** |
+| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV`, `CR_POSICOES`, `CR_PRECOS`, `CR_HIST`, `MERCADO`, `CR_MOV` | **o Apps Script** |
 
 Exceção controlada e única: a chave `pedido_sync` em `OF_STATUS` é escrita pelo app (botão "Atualizar agora") e lida/limpa pelo Apps Script.
 
@@ -360,6 +360,13 @@ ativo | data | preco_usd | ind1 | valor1 | p1 | ind2 | valor2 | p2 | condicao | 
 ```
 `p1` é o percentil do indicador principal na série do próprio ativo, e é ele que dá a zona (`zonaDe`, no app). `mediana`/`pior` são retornos em fração (1.41 = +141%) nos 365 dias seguintes aos dias com a mesma condição.
 
+**CR_MOV** (o histórico de custo da cripto; hoje só o ledger importado, origem `HISTORICO`)
+```
+mov_id | data | ativo | tipo | qtd | valor_brl | valor_usd | fonte | origem | ref | obs | atualizado_em
+```
+`tipo` é `APORTE`/`RESGATE` (o R$ que entrou e saiu da corretora), `COMPRA`, `VENDA`, `TAXA`, `ENTRADA` ou `SAIDA`.
+`fonte` é `BINANCE`, `DELTA` ou `MANUAL`. Tudo em texto (notação JS na quantidade).
+
 **PATRIMONIO_MANUAL** (o que é pontual e não tem leitura automática: LP, ativo sem preço, bolsa sem Open Finance)
 ```
 descricao | classe | caixa | valor | atualizado | obs
@@ -487,6 +494,27 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
   `viesDoMes`: o BTC ≤p35 é mês de mais renda variável, ≥p65 de mais renda fixa.
 - Ativo sem série longa (memecoin, token de protocolo) fica "sem zona" e conta em Outras.
 
+### Custo médio e resultado (E3-H6)
+- **O ledger é montado offline** por `scripts/cripto-historico.cjs`, a partir da pasta `../cripto-historico/` (fora
+  do repo): os exports da Binance (transações, depósitos, saques), o do Delta (um .xlsx com extensão .csv, uma linha
+  de CSV por célula) e `cripto-ajustes.csv` para o que nenhum export tem. Sai em `docs/privado/cripto-ledger.csv`;
+  `--importar` manda para o `CR_MOV` pelo `importarHistoricoCripto` do Apps Script, em partes de 60 linhas (o
+  Windows corta a linha de comando em 32 mil caracteres). Precisa de `CLASP_JS` apontando para o clasp.
+- **Binance é o custo exato em R$**: cada "Binance Convert" vem em duas pernas com até ~2 s de diferença. Depósito em
+  R$ é APORTE, saque em R$ é RESGATE. Saque e depósito de cripto são neutros
+  (carteira própria); só a taxa do saque entra.
+- **Delta é o diário manual, em US$.** Linha que repete uma conversão da Binance (mesmo ativo e sentido,
+  quantidade a 0,5%, até 36 h) sai; o resto vira COMPRA/VENDA por US$ × PTAX de venda do dia (BCB, cache em
+  `docs/privado/ptax.json`).
+- **Por que um diário incompleto não estraga o médio:** a venda não muda o preço médio, só a quantidade. Uma saída
+  que faltou (o Delta anotou só a ponta da compra dos swaps) só deixa o registro com mais quantidade que a
+  carteira, e `resultadoCripto` limita pela carteira. Compra faltando aparece como **Cobre** abaixo de 100%.
+- `custoMedioCripto` (método da Receita: compra soma, venda sai pelo médio e realiza, taxa só tira quantidade) e
+  `resultadoCripto`. Token derivado sem registro próprio (JitoSOL) usa o custo do ativo de base pela quantidade
+  equivalente em valor, com o que sobrou do registro do base. `resultadoPorCaixa` reparte pelo valor.
+- A troca de 05/12/2026 (USDT/USDC → BTC na Binance) não veio no Transaction History: está em `cripto-ajustes.csv`,
+  inferida dos depósitos e do saque. O script avisa quando há depósito/saque depois do fim do export.
+
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms
 - Ambos fazem **clear + append completo** das abas relevantes — apagam tudo e reescrevem do zero, iterando por todos os meses em memória. Intencional pela simplicidade; pode ficar lento com muito histórico (ok até uns 2-3 anos, considerar otimizar depois)
@@ -516,6 +544,7 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 | `conferirFatura()` | Compara nosso total com o do banco, mês a mês |
 | `criarGatilhos()` | Liga o sync diário de rede (6h), o poller de 5 min (webhook + botão do app) e a foto da cripto às 23h |
 | `atualizarMercadoAgora()` | Só o mercado: relê a Coin Metrics e reescreve `MERCADO` |
+| `importarHistoricoCripto(linhas, parte)` | Grava o ledger do histórico no `CR_MOV` (chamado por `node scripts/cripto-historico.cjs --importar`) |
 | `sincronizarCriptoAgora(carteiras?)` | Só a cripto (`CR_POSICOES`, `CR_PRECOS`, `CR_HIST`). Sem parâmetro, lê `CRIPTO_CARTEIRAS` |
 | `simularLimpezaHistorico()` / `limparHistorico()` | Apaga tudo anterior a `MES_MINIMO` (**app fechado**, ver `Limpeza.gs`) |
 | `limparSyncLog(n)` | Poda `OF_SYNC_LOG` para as últimas N linhas (padrão 200) |

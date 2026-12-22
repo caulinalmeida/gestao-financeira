@@ -1285,6 +1285,128 @@ function ativosCripto(cr){
     chains:[...a.chains],caixas:[...a.caixas]})).sort((a,b)=>b.valor-a.valor);
 }
 
+// ── Custo e resultado (E3-H6) ─────────────────────────────────────────────────
+// CR_MOV: mov_id | data | ativo | tipo | qtd | valor_brl | valor_usd | fonte | origem | ref | obs | atualizado_em
+// O ledger do histórico (Binance + Delta + ajustes) é montado offline pelo
+// scripts/cripto-historico.cjs e gravado pelo Apps Script. O app só lê.
+function rowToCrMov(row){
+  const n=v=>{const s=String(v??"").trim();if(!s) return null;const x=Number(s);return isFinite(x)?x:null;};
+  return{id:String(row[0]||"").trim(),data:String(row[1]||"").trim(),ativo:String(row[2]||"").trim().toUpperCase(),
+    tipo:String(row[3]||"").trim().toUpperCase(),qtd:n(row[4]),valorBrl:n(row[5]),valorUsd:n(row[6]),
+    fonte:String(row[7]||"").trim(),origem:String(row[8]||"").trim(),obs:String(row[10]||"").trim()};
+}
+
+/**
+ * O custo médio ponderado em R$ de cada ativo, pelo método da Receita, na
+ * ordem das datas:
+ *   COMPRA / ENTRADA  a quantidade e o custo somam (entrada sem valor: custo 0)
+ *   VENDA / SAIDA     sai pelo médio: o médio não muda, o custo cai na proporção.
+ *                     Na VENDA, o realizado é o valor recebido menos esse custo
+ *   TAXA              só a quantidade cai: o custo fica, e o médio sobe
+ *   APORTE / RESGATE  o R$ que entrou e saiu da corretora (o PIX líquido)
+ * Venda maior que a quantidade registrada sai só até o registrado, e o
+ * realizado conta só essa parte: a compra que faltou não tem custo a abater.
+ * Uma VENDA que faltar não estraga o médio (só deixa a quantidade maior que a
+ * da carteira, e o resultado limita pela carteira); uma COMPRA que faltar
+ * aparece como cobertura abaixo de 100%.
+ */
+function custoMedioCripto(movs){
+  const ativos={},realizadoPorAno={};
+  let aportado=0,resgatado=0,n=0;
+  [...(movs||[])].sort((a,b)=>a.data<b.data?-1:a.data>b.data?1:0).forEach(m=>{
+    n++;
+    if(m.tipo==="APORTE"){aportado+=m.valorBrl||0;return;}
+    if(m.tipo==="RESGATE"){resgatado+=m.valorBrl||0;return;}
+    const k=String(m.ativo||"").toUpperCase();
+    if(!k) return;
+    const a=ativos[k]||(ativos[k]={ativo:k,qtd:0,custo:0,realizado:0,compras:0,vendas:0});
+    const q=m.qtd>0?m.qtd:0;
+    if(m.tipo==="COMPRA"||m.tipo==="ENTRADA"){
+      a.qtd+=q;a.custo+=m.valorBrl||0;
+      if(m.tipo==="COMPRA") a.compras++;
+    }else if(m.tipo==="VENDA"||m.tipo==="SAIDA"){
+      const sai=Math.min(q,a.qtd),unit=a.qtd>0?a.custo/a.qtd:0;
+      if(m.tipo==="VENDA"){
+        a.vendas++;
+        if(m.valorBrl!=null&&q>0){
+          const r=m.valorBrl*sai/q-sai*unit,ano=m.data.slice(0,4);
+          a.realizado+=r;realizadoPorAno[ano]=(realizadoPorAno[ano]||0)+r;
+        }
+      }
+      a.custo-=sai*unit;a.qtd-=sai;
+    }else if(m.tipo==="TAXA"){
+      a.qtd=Math.max(0,a.qtd-q);
+    }
+    if(a.qtd<1e-12){a.qtd=0;a.custo=0;}
+  });
+  Object.values(ativos).forEach(a=>{a.medio=a.qtd>0?a.custo/a.qtd:null;});
+  return{ativos,aportado,resgatado,liquido:aportado-resgatado,realizadoPorAno,n,
+    realizado:Object.values(ativos).reduce((s,a)=>s+a.realizado,0)};
+}
+
+/**
+ * O custo e o resultado não realizado das posições de HOJE. A quantidade que
+ * tem custo é a de hoje limitada à que o registro explica (`cobertura`); o
+ * resto (stake, airdrop, compra sem registro) fica de fora do resultado e
+ * aparece como "sem custo".
+ *
+ * Token derivado sem registro próprio (JitoSOL) usa o do ativo de base, pela
+ * quantidade equivalente em valor: stake líquido é SOL convertido. O registro
+ * do ativo de base atende primeiro a ele mesmo, e o que sobra, os derivados.
+ */
+function resultadoCripto(cr,custo){
+  const tab=custo?.ativos||{};
+  const ativos=ativosCripto(cr);
+  const resta={};
+  Object.values(tab).forEach(c=>{resta[c.ativo]=c.qtd;});
+  const precoUnit={};
+  ativos.forEach(a=>{if(a.qtd>0) precoUnit[String(a.simbolo).toUpperCase()]=a.valor/a.qtd;});
+  const calc=(a,ref,qtdRef)=>{
+    const c=tab[ref];
+    const coberta=Math.min(qtdRef,Math.max(0,resta[ref]||0));
+    resta[ref]=(resta[ref]||0)-coberta;
+    const frac=qtdRef>0?coberta/qtdRef:0;
+    const custoC=coberta*c.medio,valorC=a.valor*frac;
+    return{cobertura:frac,custo:custoC,valorCoberto:valorC,
+      medio:frac>0&&a.qtd>0?custoC/(a.qtd*frac):null,
+      resultado:frac>0?valorC-custoC:null,pct:custoC>0?(valorC-custoC)/custoC*100:null};
+  };
+  const vazio={cobertura:0,custo:0,valorCoberto:0,medio:null,resultado:null,pct:null};
+  const res={};
+  ativos.forEach(a=>{
+    const k=String(a.simbolo).toUpperCase();
+    if(tab[k]?.qtd>0) res[k]={...calc(a,k,a.qtd),ref:k};
+  });
+  ativos.forEach(a=>{
+    const k=String(a.simbolo).toUpperCase();
+    if(res[k]) return;
+    const b=baseDoAtivo(a.simbolo);
+    res[k]=b!==k&&tab[b]?.qtd>0&&precoUnit[b]>0?{...calc(a,b,a.valor/precoUnit[b]),ref:b}:{...vazio,ref:null};
+  });
+  const linhas=ativos.map(a=>({...a,chave:String(a.simbolo).toUpperCase(),...res[String(a.simbolo).toUpperCase()]}));
+  const tot=linhas.reduce((t,l)=>({valor:t.valor+l.valor,custo:t.custo+l.custo,valorCoberto:t.valorCoberto+l.valorCoberto}),
+    {valor:0,custo:0,valorCoberto:0});
+  return{linhas,...tot,resultado:tot.valorCoberto-tot.custo,semCusto:tot.valor-tot.valorCoberto,
+    pct:tot.custo>0?(tot.valorCoberto-tot.custo)/tot.custo*100:null};
+}
+
+/** O resultado de cada caixa: cada posição leva a fração do custo do ativo na proporção do valor. */
+function resultadoPorCaixa(cr,res){
+  const porChave={};
+  (res?.linhas||[]).forEach(l=>{porChave[l.chave]=l;});
+  const mapa={};
+  (cr?.carteiras||[]).filter(c=>c.ativa).forEach(c=>c.avaliadas.forEach(p=>{
+    const l=porChave[String(p.simbolo).toUpperCase()];
+    const nome=c.caixa||SEM_CAIXA,k=normalize(nome);
+    const x=mapa[k]||(mapa[k]={chave:k,nome,valor:0,custo:0,valorCoberto:0});
+    x.valor+=p.valorBrl;
+    if(l&&l.valor>0){const share=p.valorBrl/l.valor;x.custo+=l.custo*share;x.valorCoberto+=l.valorCoberto*share;}
+  }));
+  return Object.values(mapa).map(x=>({...x,resultado:x.custo>0?x.valorCoberto-x.custo:null,
+    pct:x.custo>0?(x.valorCoberto-x.custo)/x.custo*100:null,semCusto:x.valor-x.valorCoberto}))
+    .sort((a,b)=>b.valor-a.valor);
+}
+
 // ── Patrimônio (E3-H2) ────────────────────────────────────────────────────────
 // As classes do patrimônio e as suas cores: o quarteto do mockup aprovado
 // (validador de paleta, dark, superfície #171A20, todos os pares), mais cinza
@@ -4280,6 +4402,13 @@ function CadCaixas({invest,ajustes,metasVig,onCaixa,isMobile}){
 /** Endereço encurtado para exibir: o inteiro vai no title. */
 function abrevEnd(a){a=String(a||"");return a.length>14?`${a.slice(0,6)}…${a.slice(-4)}`:a;}
 /** Quantidade de token: poucas casas para o que é grande, todas as que importam para o que é pequeno. */
+function fmtPrecoBRL(v){
+  if(v==null||!isFinite(v)) return "—";
+  if(v>=100) return fmtBRL0(v);
+  if(v>=1) return fmtBRL(v);
+  return "R$ "+v.toLocaleString("pt-BR",{maximumSignificantDigits:3});
+}
+
 function fmtQtd(q){
   const n=Number(q)||0;
   return n.toLocaleString("pt-BR",n>=1?{maximumFractionDigits:4}:{maximumSignificantDigits:4});
@@ -4818,7 +4947,106 @@ function CardAporte({al,pt,mov,periodo,aporte,onIr,zonas}){
  * resultado da anterior. Tom de dashboard técnico. Mercado (H5) e o aporte
  * (H4) entram como seções novas; os alertas (H8) ficam em Cadastros.
  */
-function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile,alocacao:al,aporte,mercado}){
+
+/**
+ * Custo médio e resultado não realizado por ativo e por caixa (E3-H6). O
+ * resultado vale só para a parte da quantidade de hoje que o registro explica
+ * (Cobre); o resto fica em "sem custo", sem inventar preço de compra.
+ */
+function CardCusto({res,resCx,custo,isMobile}){
+  const temCusto=res.linhas.some(l=>l.cobertura>0);
+  const COLS="grid-cols-[minmax(0,1fr)_96px_88px_88px_96px_64px_56px]";
+  const COLS_CX="grid-cols-[minmax(0,1fr)_88px_88px_96px_64px_56px]";
+  const pctCobre=v=>v>0?`${Math.round(v*100)}%`:"—";
+  return(
+    <div className={cn(CARTAO_E2,"mt-3.5")}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="text-strong font-bold">Custo e resultado</span>
+        {temCusto&&(
+          <span className="text-small text-gf-text-dim tabular-nums">
+            custo {fmtBRL0(res.custo)} · vale {fmtBRL0(res.valorCoberto)} · <Delta v={res.resultado}/> (<DeltaPct v={res.pct}/>)
+          </span>
+        )}
+      </div>
+      {!custo.n?(
+        <p className="mt-2 mb-0 text-small text-gf-text-muted">
+          Sem histórico de compras no CR_MOV. Ele vem do ledger da Binance e do Delta, montado pelo scripts/cripto-historico.cjs.
+        </p>
+      ):(
+        <>
+          {!isMobile&&(
+            <div className={cn("mt-2 grid gap-x-2 border-b border-gf-border py-1.5 text-micro font-bold tracking-[0.05em] text-gf-text-muted uppercase",COLS)}>
+              <span>Ativo</span><span className="text-right">Médio</span><span className="text-right">Custo</span>
+              <span className="text-right">Valor</span><span className="text-right">Resultado</span><span className="text-right">%</span>
+              <span className="text-right">Cobre</span>
+            </div>
+          )}
+          {res.linhas.map(l=>{
+            const sub=[fmtQtd(l.qtd),l.ref&&l.ref!==l.chave&&`custo pelo ${l.ref}`,!l.ref&&"sem registro de compra"].filter(Boolean).join(" · ");
+            return isMobile?(
+              <div key={l.chave} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-gf-border-soft py-2.5 last:border-b-0">
+                <span className="text-strong font-bold">{l.simbolo}</span>
+                <span className="text-right text-strong font-bold tabular-nums"><Delta v={l.resultado}/></span>
+                <span className="col-span-2 text-meta text-gf-text-dim tabular-nums">
+                  {l.cobertura>0?<>médio {fmtPrecoBRL(l.medio)} · custo {fmtBRL0(l.custo)} · vale {fmtBRL0(l.valor)} · <DeltaPct v={l.pct}/>{l.cobertura<0.995&&` · cobre ${pctCobre(l.cobertura)}`}</>:sub}
+                </span>
+              </div>
+            ):(
+              <div key={l.chave} className={cn("grid items-center gap-x-2 border-b border-gf-border-soft py-2 text-small tabular-nums last:border-b-0",COLS)}>
+                <span className="min-w-0">
+                  <b className="text-body">{l.simbolo}</b>
+                  <span className="block truncate text-meta text-gf-text-muted">{sub}</span>
+                </span>
+                <span className="text-right">{fmtPrecoBRL(l.medio)}</span>
+                <span className="text-right text-gf-text-dim">{l.cobertura>0?fmtBRL0(l.custo):"—"}</span>
+                <span className="text-right font-semibold">{fmtBRL0(l.valor)}</span>
+                <Delta v={l.resultado} className="text-right font-semibold"/>
+                <DeltaPct v={l.pct} className="text-right"/>
+                <span className={cn("text-right",l.cobertura<0.995?"text-gf-amber-600":"text-gf-text-dim")}>{pctCobre(l.cobertura)}</span>
+              </div>
+            );
+          })}
+
+          {resCx.length>0&&(
+            <>
+              <div className="mt-4"><Rotulo>Por caixa</Rotulo></div>
+              {resCx.map(x=>isMobile?(
+                <div key={x.chave} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-gf-border-soft py-2.5 last:border-b-0">
+                  <span className="text-strong font-bold">{x.nome}</span>
+                  <span className="text-right text-strong font-bold tabular-nums"><Delta v={x.resultado}/></span>
+                  <span className="col-span-2 text-meta text-gf-text-dim tabular-nums">
+                    custo {fmtBRL0(x.custo)} · vale {fmtBRL0(x.valor)} · <DeltaPct v={x.pct}/>{x.semCusto>=1&&` · ${fmtBRL0(x.semCusto)} sem custo`}
+                  </span>
+                </div>
+              ):(
+                <div key={x.chave} className={cn("grid items-center gap-x-2 border-b border-gf-border-soft py-2 text-small tabular-nums last:border-b-0",COLS_CX)}>
+                  <b className="min-w-0 truncate text-body">{x.nome}</b>
+                  <span className="text-right text-gf-text-dim">{x.custo>0?fmtBRL0(x.custo):"—"}</span>
+                  <span className="text-right font-semibold">{fmtBRL0(x.valor)}</span>
+                  <Delta v={x.resultado} className="text-right font-semibold"/>
+                  <DeltaPct v={x.pct} className="text-right"/>
+                  <span className={cn("text-right",x.valor>0&&x.semCusto/x.valor>0.005?"text-gf-amber-600":"text-gf-text-dim")}>{x.valor>0?pctCobre(1-x.semCusto/x.valor):"—"}</span>
+                </div>
+              ))}
+            </>
+          )}
+          {res.semCusto>=1&&(
+            <p className="mt-3 mb-0 text-small text-gf-amber-600 tabular-nums">
+              {fmtBRL0(res.semCusto)} de hoje não têm compra no registro (stake, airdrop ou troca que o histórico não trouxe): ficam fora do resultado.
+            </p>
+          )}
+        </>
+      )}
+      <p className="mt-3 mb-0 text-meta text-gf-text-muted">
+        Custo médio ponderado em R$ (o método da Receita): a compra soma, a venda sai pelo médio e a taxa só reduz a quantidade.
+        Transferência entre carteiras próprias é neutra. Binance pelo R$ exato; Delta e trocas na carteira por US$ × PTAX do dia.
+        Cobre = quanto da quantidade de hoje o registro explica.
+      </p>
+    </div>
+  );
+}
+
+function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile,alocacao:al,aporte,mercado,mov}){
   const st=status||{};
   const posicoes=cr.carteiras.filter(c=>c.ativa).flatMap(c=>c.avaliadas);
   const v1=variacaoCripto(posicoes,precos,1),v7=variacaoCripto(posicoes,precos,7),v30=variacaoCripto(posicoes,precos,30);
@@ -4846,6 +5074,10 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
   const kpiAp=sugKpi.destinos.filter(d=>d.valor>=0.5).sort((a,b)=>b.valor-a.valor)
     .map(d=>({n:d.tipo==="caixa"?d.nome:d.chave==="SOBRA"?"sem destino":d.nome,p:Math.round(d.valor/sugKpi.valor*100)}));
   const quando=v=>v?tempoRelativo(v):"nunca";
+  const custo=custoMedioCripto(mov);
+  const res=resultadoCripto(cr,custo);
+  const resCx=resultadoPorCaixa(cr,res);
+  const ano=String(new Date().getFullYear());
 
   const kpis=[
     {id:"inv-1",n:1,k:"Patrimônio",v:fmtBRL0(pt.total),
@@ -4921,6 +5153,19 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
                   cada janela aparece quando o histórico a alcança.
                 </p>
               )}
+              <div className="mt-4 border-t border-gf-border-soft pt-3">
+                <Rotulo>Cripto · aportado × atual</Rotulo>
+                {custo.n?(
+                  <KV itens={[
+                    ["Aportado (PIX líquido na corretora)",fmtBRL0(custo.liquido)],
+                    ["Valor de mercado hoje",fmtBRL0(cripto)],
+                    ["Resultado (valor − aportado)",<><Delta v={cripto-custo.liquido}/> <span className="font-normal">(<DeltaPct v={custo.liquido>0?(cripto/custo.liquido-1)*100:null}/>)</span></>],
+                    [`Realizado em ${ano}`,<Delta v={custo.realizadoPorAno[ano]||0}/>],
+                  ]}/>
+                ):(
+                  <p className="mt-1 mb-0 text-small text-gf-text-muted">Sem histórico de compras no CR_MOV ainda.</p>
+                )}
+              </div>
             </div>
             <div className="min-w-0 border-gf-border-soft max-md:border-t max-md:pt-3 md:border-l md:pl-4">
               <Rotulo>Evolução</Rotulo>
@@ -5025,7 +5270,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
         <div className="mt-3.5"><CardAporte al={al} pt={pt} mov={r.mov} periodo={r.periodo} aporte={aporte} onIr={onIr} zonas={zonas}/></div>
       </Capitulo>
 
-      <Capitulo id="inv-5" n={5} titulo="Posições" sub="por caixa e por ativo">
+      <Capitulo id="inv-5" n={5} titulo="Posições" sub="por caixa e por ativo · custo médio em R$ e resultado">
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           <div className={cn(CARTAO_E2,"flex flex-col")}>
             <Rotulo>Caixas</Rotulo>
@@ -5093,10 +5338,11 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
             })}
             <div className="flex-1"/>
             <p className="mt-3 mb-0 text-meta text-gf-text-muted">
-              Variação só de preço, em R$ (o câmbio entra). Custo médio e lucro por venda vêm com o histórico de compras.
+              Variação só de preço, em R$ (o câmbio entra). O custo médio e o resultado estão logo abaixo.
             </p>
           </div>
         </div>
+        <CardCusto res={res} resCx={resCx} custo={custo} isMobile={isMobile}/>
       </Capitulo>
     </div>
   );
@@ -5937,6 +6183,7 @@ export default function App(){
   const [crPrecos,setCrPrecos]=useState([]);
   const [crHist,setCrHist]=useState([]);
   const [mercado,setMercado]=useState([]);   // E3-H5: aba MERCADO
+  const [crMov,setCrMov]=useState([]);       // E3-H6: aba CR_MOV (o histórico de custo)
   // E3-H2: o que é pontual, lançado à mão na tela Investimentos.
   const [patManual,setPatManual]=useState([]);
   const [ajustes,setAjustes]=useState({});
@@ -6196,7 +6443,7 @@ export default function App(){
       // Uma aba por vez: com Promise.all, uma única aba faltando derrubaria a
       // leitura inteira e o Open Finance sumiria da tela sem erro visível.
       let ofTx=[],ofCards=[],ofBills=[],ofAdj={},ofSt={},listaPessoas=[],mapaPago={},listaMetas=[];
-      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[],crPr=[],crH=[],listaPat=[],merc=[];
+      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[],crPr=[],crH=[],listaPat=[],merc=[],crM=[];
       const lerAba=async(faixa,fn)=>{
         try{ return fn(await sheetsGet(faixa)); }
         catch(e){ console.warn(`Aba ${faixa.split("!")[0]} ausente ou ilegível.`,e); }
@@ -6226,6 +6473,7 @@ export default function App(){
         lerAba("CR_HIST!A2:H",         rows=>{crH=rows.filter(r=>r[0]).map(rowToCrHist);}),
         lerAba("PATRIMONIO_MANUAL!A2:F",rows=>{listaPat=rows.filter(r=>r[0]||r[3]).map(rowToPatManual);}),
         lerAba("MERCADO!A2:R",         rows=>{merc=rows.filter(r=>r[0]).map(rowToMercado);}),
+        lerAba("CR_MOV!A2:L",          rows=>{crM=rows.filter(r=>r[0]).map(rowToCrMov);}),
       ]);
       setOfTransacoes(ofTx);
       setOfCartoes(ofCards);
@@ -6244,6 +6492,7 @@ export default function App(){
       setCrHist(crH);
       setPatManual(listaPat);
       setMercado(merc);
+      setCrMov(crM);
 
       const mesesOF=new Set(ofTx.map(t=>t.mesRef).filter(Boolean));
       const allMeses=new Set([...Object.keys(byMesRD),...Object.keys(byMesInv),
@@ -6304,11 +6553,11 @@ export default function App(){
         (await sheetsGet("OF_STATUS!A2:B")).filter(r=>r[0]).forEach(r=>{st[r[0]]=r[1];});
         const marca=marcaDoSync(st);
         if(!marca||marca===marcaOF.current) return;
-        const [tx,cards,bills,inv,invH,invM,crPos,crPr,crH,merc]=await Promise.all([
+        const [tx,cards,bills,inv,invH,invM,crPos,crPr,crH,merc,crM]=await Promise.all([
           sheetsGet("OF_TRANSACOES!A2:P"),sheetsGet("OF_CARTOES!A2:H"),sheetsGet("OF_FATURAS!A2:F"),
           sheetsGet("OF_INVESTIMENTOS!A2:O"),sheetsGet("OF_INVEST_HIST!A2:G"),sheetsGet("OF_INVEST_MOV!A2:I"),
           sheetsGet("CR_POSICOES!A2:L"),sheetsGet("CR_PRECOS!A2:H"),sheetsGet("CR_HIST!A2:H"),
-          sheetsGet("MERCADO!A2:R"),
+          sheetsGet("MERCADO!A2:R"),sheetsGet("CR_MOV!A2:L"),
         ]);
         const ofTx=tx.filter(r=>r[0]).map(rowToOfTx);
         // Leitura que falhou volta vazia (sheetsGet devolve [] em erro). Trocar a
@@ -6325,6 +6574,7 @@ export default function App(){
         if(crPr.length) setCrPrecos(crPr.filter(r=>r[0]).map(rowToCrPreco));
         if(crH.length) setCrHist(crH.filter(r=>r[0]).map(rowToCrHist));
         if(merc.length) setMercado(merc.filter(r=>r[0]).map(rowToMercado));
+        if(crM.length) setCrMov(crM.filter(r=>r[0]).map(rowToCrMov));
         setOfStatus(st);
         // Mês que só existe no Open Finance (fatura nova) ganha balde vazio,
         // para aparecer no seletor como no carregamento inicial.
@@ -7064,7 +7314,7 @@ export default function App(){
           <TelaInvest patrimonio={patrimonio} cr={crInfo} precos={crPrecos} hist={crHist} carteiras={carteiras}
             ajustes={ajustes} reserva={reserva} manual={patManual} onManual={salvarPatManual}
             status={ofStatus} onIr={irParaAlvo} isMobile={isMobile} alocacao={alocacao}
-            aporte={metasVigentes(metas,mesRef).aporte} mercado={mercado}/>
+            aporte={metasVigentes(metas,mesRef).aporte} mercado={mercado} mov={crMov}/>
         )}
 
         {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}

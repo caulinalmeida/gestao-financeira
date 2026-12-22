@@ -93,6 +93,8 @@ const alvos = [
   // E3-H5 (mercado)
   'function rowToMercado(', 'function zonaDe(', 'function zonasDeMercado(', 'function inclinacaoDe(',
   'function inclinarAlvos(', 'function acoesDoDia(', 'function viesDoMes(',
+  // E3-H6 (custo e resultado)
+  'function rowToCrMov(', 'function custoMedioCripto(', 'function resultadoCripto(', 'function resultadoPorCaixa(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -2059,6 +2061,63 @@ console.log('\n=== 36. Mercado: zona, inclinação, ações ===');
     'mês de mais renda variável|mês neutro|mês de mais renda fixa|');
   eq('INCLINACAO na METAS: vigente e sem aviso', JSON.stringify([ctx.metasVigentes([{ tipo: 'INCLINACAO', chave: 'CRIPTO', valor: 10, mesInicio: '2027-01', mesFim: '' }], '2027-02').inclinacao,
     ctx.avisosMetas([{ tipo: 'INCLINACAO', chave: 'CRIPTO', valor: 10, mesInicio: '2027-01', mesFim: '' }])]), JSON.stringify([{ CRIPTO: 10 }, []]));
+}
+
+// ── 37. Custo médio e resultado (E3-H6) ─────────────────────────────────────
+console.log('\n=== 37. Custo médio e resultado ===');
+{
+  const M = (data, ativo, tipo, qtd, brl) => ctx.rowToCrMov(['id' + data + ativo + tipo, data + 'T12:00:00Z', ativo, tipo,
+    qtd == null ? '' : String(qtd), brl == null ? '' : String(brl), '', 'TESTE', 'HISTORICO', '', '']);
+  eq('rowToCrMov: número em notação JS e vazio', JSON.stringify([M('2024-01-01', 'sol', 'COMPRA', 2.09e-8, null).qtd,
+    M('2024-01-01', 'SOL', 'COMPRA', 1, null).valorBrl, M('2024-01-01', 'sol', 'compra', 1, 1).ativo]), JSON.stringify([2.09e-8, null, 'SOL']));
+  const movs = [
+    M('2024-01-01', 'BRL', 'APORTE', null, 3000), M('2024-01-01', 'SOL', 'COMPRA', 2, 1000),
+    M('2024-02-01', 'SOL', 'COMPRA', 2, 3000), // médio 1000
+    M('2024-03-01', 'SOL', 'TAXA', 0.5, null), // 3,5 SOL, custo 4000 → médio 1142,86
+    M('2025-06-01', 'SOL', 'VENDA', 1.75, 3000), // sai metade pelo médio: custo 2000, realizado 1000
+    M('2025-07-01', 'BRL', 'RESGATE', null, 500),
+    M('2025-08-01', 'ETH', 'VENDA', 1, 9000), // venda sem compra registrada: nada a abater
+    M('2024-01-15', 'BTC', 'COMPRA', 0.01, 3000), M('2024-05-15', 'BTC', 'VENDA', 0.01, 2500), // zera: −500
+    M('2024-06-01', 'BTC', 'COMPRA', 0.02, 4000),
+  ];
+  const c = ctx.custoMedioCripto(movs);
+  eq('aporte líquido: depositado − sacado', [c.aportado, c.resgatado, c.liquido].join(), '3000,500,2500');
+  eq('taxa: a quantidade cai e o custo fica', Math.round(c.ativos.SOL.custo) + ' ' + c.ativos.SOL.qtd, '2000 1.75');
+  eq('venda sai pelo médio: o médio não muda', Math.round(c.ativos.SOL.medio * 100) / 100, 1142.86);
+  eq('realizado da venda = recebido − custo da parte vendida', Math.round(c.ativos.SOL.realizado), 1000);
+  eq('venda sem compra: realizado 0, quantidade 0', c.ativos.ETH.realizado + ' ' + c.ativos.ETH.qtd, '0 0');
+  eq('ativo zerado recomeça o médio do zero', c.ativos.BTC.medio, 200000);
+  eq('realizado por ano', JSON.stringify(c.realizadoPorAno), JSON.stringify({ 2024: -500, 2025: 1000 }));
+  eq('ordem das datas, não a da lista', ctx.custoMedioCripto([...movs].reverse()).ativos.SOL.medio, c.ativos.SOL.medio);
+
+  const cr = {
+    total: 1700, carteiras: [
+      { ativa: true, caixa: 'Hold', total: 1400, avaliadas: [
+        { simbolo: 'SOL', qtd: 1, valorBrl: 400, chain: 'solana' }, { simbolo: 'BTC', qtd: 0.01, valorBrl: 1000, chain: 'bitcoin' }] },
+      { ativa: true, caixa: 'Cauã', total: 300, avaliadas: [
+        { simbolo: 'SOL', qtd: 0.5, valorBrl: 200, chain: 'solana' }, { simbolo: 'JitoSOL', qtd: 0.25, valorBrl: 100, chain: 'solana' }] },
+      { ativa: true, caixa: 'Risco', total: 50, avaliadas: [{ simbolo: 'PONKE', qtd: 100, valorBrl: 50, chain: 'solana' }] },
+    ]
+  };
+  const r = ctx.resultadoCripto(cr, c);
+  const L = Object.fromEntries(r.linhas.map(l => [l.chave, l]));
+  eq('SOL: 1,5 hoje, 1,75 no registro → cobre tudo, custo pelo médio', [L.SOL.cobertura, Math.round(L.SOL.custo)].join(), '1,1714');
+  eq('SOL: resultado = valor − custo', Math.round(L.SOL.resultado), 600 - 1714);
+  eq('BTC: menos na carteira que no registro → cobre 100%', [L.BTC.cobertura, Math.round(L.BTC.custo), Math.round(L.BTC.resultado)].join(), '1,2000,-1000');
+  ok('JitoSOL sem registro usa o do SOL, pelo equivalente em valor (100 ÷ 400 = 0,25 SOL), com o que sobrou',
+    L.JITOSOL.ref === 'SOL' && Math.abs(L.JITOSOL.cobertura - 1) < 1e-9 && Math.round(L.JITOSOL.custo) === 286, JSON.stringify(L.JITOSOL));
+  ok('o médio do JitoSOL é por JitoSOL', Math.round(L.JITOSOL.medio) === 1143);
+  eq('PONKE sem registro: sem custo, fora do resultado', [L.PONKE.cobertura, L.PONKE.resultado, L.PONKE.ref].join(), '0,,');
+  eq('total: só a parte com custo; o resto em semCusto', [Math.round(r.custo), Math.round(r.valorCoberto), Math.round(r.semCusto)].join(), '4000,1700,50');
+  const pouco = ctx.resultadoCripto(cr, ctx.custoMedioCripto([M('2024-01-01', 'SOL', 'COMPRA', 0.75, 750)]));
+  const P = Object.fromEntries(pouco.linhas.map(l => [l.chave, l]));
+  eq('registro menor que a carteira: cobertura parcial', Math.round(P.SOL.cobertura * 100), 50);
+  eq('  e o derivado fica sem o que já foi usado', P.JITOSOL.cobertura, 0);
+  eq('  o resultado é só da parte coberta', Math.round(P.SOL.resultado), 300 - 750);
+  const cx = Object.fromEntries(ctx.resultadoPorCaixa(cr, r).map(x => [x.nome, x]));
+  eq('por caixa: o custo do SOL se divide pelo valor (Hold 2/3, Cauã 1/3)', [Math.round(cx.Hold.custo), Math.round(cx['Cauã'].custo)].join(), [Math.round(1714 * 2 / 3 + 2000), Math.round(1714 / 3 + 286)].join());
+  eq('por caixa: Risco só tem o sem custo', [cx.Risco.custo, cx.Risco.resultado, cx.Risco.semCusto].join(), '0,,50');
+  eq('sem CR_MOV: nada coberto, nada inventado', ctx.resultadoCripto(cr, ctx.custoMedioCripto([])).custo, 0);
 }
 
 console.log('\n' + '='.repeat(52));
