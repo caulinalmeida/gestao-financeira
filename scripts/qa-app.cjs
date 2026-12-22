@@ -85,6 +85,9 @@ const alvos = [
   'function rowToCrPreco(', 'function rowToCrHist(', 'function diaMenos(', 'function variacaoCripto(',
   'function serieCriptoDiaria(', 'function ativosCripto(', 'const CLASSES_PATRIMONIO=',
   'function rowToPatManual(', 'function patManualToRow(', 'function patrimonioDe(',
+  // E3-H3 (a política de alocação)
+  'function chaveAlocValida(', 'function somasAloc(', 'const ATIVO_BASE=', 'function modoDaPosicao(',
+  'function linhaAloc(', 'function alocacaoDe(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -104,9 +107,15 @@ const linhas = [
   extrairLinha('const CR_VALOR_MIN='),
   extrairLinha('const CLASSES_MANUAL='),
   extrairLinha('const SEM_CAIXA='),
+  extrairLinha('const TIPOS_POLITICA='),
+  extrairLinha('const TIPOS_PCT='),
+  extrairLinha('const CLASSES_ALOC='),
+  extrairLinha('const MODOS_CRIPTO='),
+  extrairLinha('const STAKE_LIQUIDO='),
+  extrairLinha('const baseDoAtivo='),
 ].filter(Boolean);
 ok('todas as funções alvo foram encontradas', faltou.length === 0, faltou.join(', '));
-ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 11);
+ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 17);
 
 const ctx = {};
 vm.createContext(ctx);
@@ -1710,9 +1719,9 @@ console.log('\n=== 32. Carteiras de cripto ===');
   eq('carteira: rede deduzida quando a coluna vem vazia', c1.rede, 'SOLANA');
   eq('carteira: ativa', c1.ativa, true);
   eq('carteira pausada', ctx.rowToCarteira([EVM, 'EVM', 'Risco', '', 'NAO']).ativa, false);
-  eq('carteiraToRow segue endereco, rede, caixa, rotulo, ativa',
+  eq('carteiraToRow segue endereco, rede, caixa, rotulo, ativa, modo (sem modo: SPOT)',
     ctx.carteiraToRow({ endereco: EVM, rede: '', caixa: 'Risco', rotulo: 'MM', ativa: false }),
-    [EVM, 'EVM', 'Risco', 'MM', 'NAO']);
+    [EVM, 'EVM', 'Risco', 'MM', 'NAO', 'SPOT']);
 
   const pos = [
     ctx.rowToCrPosicao([SOL, 'solana', 'nativo', 'SOL', 'Solana', '2.5', '60', '150', '847,50', 'helius', '2026-12-22T18:00:00Z', '']),
@@ -1818,6 +1827,104 @@ console.log('\n=== 33. Patrimônio, variação e posições ===');
   eq('classes: cripto (carteiras + manual cripto)', cls.CRIPTO, 1120.5);
   eq('classes: bolsa manual', cls.BOLSA, 1000);
   eq('sem META, a reserva é renda fixa', Object.fromEntries(ctx.patrimonioDe(rf, cr, [], {}).classes.map(c => [c.k, c.valor])).RESERVA, 0);
+}
+
+// ── 34. A política de alocação (E3-H3) ──────────────────────────────────────
+console.log('\n=== 34. Política: ALOC, BANDA, PRIORIDADE, PISO, FORA ===');
+{
+  const L = (tipo, chave, valor, ini, fim) => ({ id: tipo + chave + ini, tipo, chave, valor, mesInicio: ini || '', mesFim: fim || '', obs: '' });
+  const pol = [
+    L('ALOC', 'RF', 60, '2027-01'), L('ALOC', 'CRIPTO', 40, '2027-01'), L('ALOC', 'BOLSA', 0, '2027-01'),
+    L('ALOC', 'CRIPTO/BTC', 60, '2027-01'), L('ALOC', 'CRIPTO/SOL', 30, '2027-01'), L('ALOC', 'CRIPTO/OUTRAS', 10, '2027-01'),
+    L('ALOC', 'MODO/DEFI', 15, '2027-01'),
+    L('BANDA', 'PADRAO', 10, '2027-01'), L('BANDA', 'CRIPTO/OUTRAS', 5, '2027-01'),
+    L('PRIORIDADE', 'RESERVA', 50, '2027-01'), L('PRIORIDADE', 'RESERVA', 0, '2027-06'),
+    L('PISO', 'CRIPTO', 40, '2027-01'),
+    L('FORA', 'Cauã', 1, '2027-01'),
+    L('META', 'RESERVA', 25000, '2027-01'),
+  ];
+  const v = ctx.metasVigentes(pol, '2027-02');
+  eq('vigentes: ALOC por chave (0 vale)', JSON.stringify(v.aloc), JSON.stringify({ RF: 60, CRIPTO: 40, BOLSA: 0, 'CRIPTO/BTC': 60, 'CRIPTO/SOL': 30, 'CRIPTO/OUTRAS': 10, 'MODO/DEFI': 15 }));
+  eq('vigentes: banda, prioridade, piso, fora', JSON.stringify([v.banda, v.prioridade, v.piso, v.fora]),
+    JSON.stringify([{ PADRAO: 10, 'CRIPTO/OUTRAS': 5 }, { RESERVA: 50 }, { CRIPTO: 40 }, ['Cauã']]));
+  eq('PRIORIDADE 0 numa vigência nova desliga', ctx.metasVigentes(pol, '2027-06').prioridade.RESERVA, 0);
+  eq('antes da política, nada', Object.keys(ctx.metasVigentes(pol, '2026-12').aloc).length, 0);
+  eq('FORA 0 numa vigência nova põe a caixa de volta',
+    ctx.metasVigentes([...pol, L('FORA', 'Cauã', 0, '2028-01')], '2028-01').fora.length, 0);
+  eq('política coerente não gera aviso', ctx.avisosMetas(pol), []);
+
+  ok('chave de ALOC: classes, ativo, modo', ['RF', 'CRIPTO', 'BOLSA', 'OUTRO', 'CRIPTO/BTC', 'cripto/sol', 'MODO/DEFI'].every(ctx.chaveAlocValida));
+  ok('chave de ALOC: o resto não', !['RESERVA', 'CRIPTO/', 'MODO/SPOT', 'ACOES', ''].some(ctx.chaveAlocValida));
+  const ruins = ctx.avisosMetas([
+    L('ALOC', 'RF', 70, '2027-01'), L('ALOC', 'CRIPTO', 40, '2027-01'),
+    L('ALOC', 'CRIPTO/BTC', 50, '2027-01'),
+    L('ALOC', 'ACOES', 10, '2027-02'),
+    L('BANDA', 'CRIPTO', 0, '2027-01'), L('BANDA', 'XYZ', 5, '2027-01'),
+    L('PRIORIDADE', 'VIAGEM', 30, '2027-01'),
+    L('PISO', 'CRIPTO', 140, '2027-01'),
+    L('FORA', '', 1, '2027-01'),
+  ]).join(' | ');
+  ok('aviso: classes somam 110', /por classe a partir de 2027-01: soma 110%/.test(ruins), ruins);
+  ok('aviso: dentro da cripto soma 50', /dentro da cripto a partir de 2027-01: soma 50%/.test(ruins), ruins);
+  ok('aviso: chave de ALOC inexistente', /ALOC "ACOES" não existe/.test(ruins), ruins);
+  ok('aviso: banda zero', /valor precisa ser maior que zero/.test(ruins), ruins);
+  ok('aviso: banda de chave estranha', /BANDA "XYZ"/.test(ruins), ruins);
+  ok('aviso: prioridade sem META', /PRIORIDADE "VIAGEM" sem META/.test(ruins), ruins);
+  ok('aviso: % acima de 100', /140% passa de 100%/.test(ruins), ruins);
+  ok('aviso: FORA sem caixa', /FORA precisa do nome da caixa/.test(ruins), ruins);
+  eq('ALOC 0 não é erro', ctx.avisosMetas([L('ALOC', 'BOLSA', 0, '2027-01'), L('ALOC', 'RF', 100, '2027-01')]), []);
+
+  // Carteira: modo padrão e linha antiga
+  eq('carteira antiga (5 colunas) é SPOT', ctx.rowToCarteira(['End1', 'SOLANA', 'Hold', '', 'SIM']).modo, 'SPOT');
+  eq('carteira DEFI lida', ctx.rowToCarteira(['End1', 'SOLANA', 'Risco', '', 'SIM', 'defi']).modo, 'DEFI');
+  eq('carteira grava 6 colunas com o modo', ctx.carteiraToRow({ endereco: 'End1', rede: 'SOLANA', caixa: 'Risco', rotulo: '', ativa: true, modo: 'DEFI' }).join('|'),
+    'End1|SOLANA|Risco||SIM|DEFI');
+  const aj = { 'TOKEN:solana:MintP': { classificacao: 'DEFI' }, 'TOKEN:solana:MintJ': { classificacao: 'SPOT' } };
+  eq('modo: ajuste do token vence a carteira', ctx.modoDaPosicao({ chave: 'solana:MintP', simbolo: 'PENDLE' }, { modo: 'SPOT' }, aj), 'DEFI');
+  eq('modo: stake líquido é DeFi', ctx.modoDaPosicao({ chave: 'solana:x', simbolo: 'JitoSOL' }, { modo: 'SPOT' }, {}), 'DEFI');
+  eq('modo: ajuste SPOT vence o stake líquido', ctx.modoDaPosicao({ chave: 'solana:MintJ', simbolo: 'JitoSOL' }, { modo: 'DEFI' }, aj), 'SPOT');
+  eq('modo: o padrão é o da carteira', ctx.modoDaPosicao({ chave: 'a:b', simbolo: 'SOL' }, { modo: 'DEFI' }, {}), 'DEFI');
+  eq('ativo de base: embrulhado e stake', ['WBTC', 'cbBTC', 'JitoSOL', 'wstETH', 'PONKE'].map(vm.runInContext('baseDoAtivo', ctx)).join(), 'BTC,BTC,SOL,ETH,PONKE');
+
+  // A carteira de hoje contra a política
+  const P = (simbolo, valorBrl, chave) => ({ simbolo, valorBrl, chave: chave || 'x:' + simbolo, qtd: 1 });
+  const cr = { carteiras: [
+    { ativa: true, caixa: 'Hold', modo: 'SPOT', avaliadas: [P('BTC', 3000), P('SOL', 1500), P('WBTC', 500)] },
+    { ativa: true, caixa: 'Risco', modo: 'DEFI', avaliadas: [P('PONKE', 800), P('SOL', 200)] },
+    { ativa: true, caixa: 'Cauã', modo: 'SPOT', avaliadas: [P('SOL', 900)] },
+    { ativa: false, caixa: 'Hold', modo: 'SPOT', avaliadas: [P('BTC', 99999)] },
+  ] };
+  const pt = { total: 0, caixas: [
+    { chave: 'reserva', nome: 'Reserva', rf: 10000, cripto: 0, bolsa: 0, outro: 0, total: 10000, meta: 25000 },
+    { chave: 'hold', nome: 'Hold', rf: 4000, cripto: 5000, bolsa: 0, outro: 0, total: 9000, meta: null },
+    { chave: 'risco', nome: 'Risco', rf: 0, cripto: 1000 + 300, bolsa: 0, outro: 0, total: 1300, meta: null }, // 300 de LP à mão
+    { chave: 'caua', nome: 'Cauã', rf: 2000, cripto: 900, bolsa: 0, outro: 0, total: 2900, meta: null },
+  ] };
+  const al = ctx.alocacaoDe(pt, cr, {}, v);
+  eq('base: sem a Reserva e sem a caixa FORA', al.base, 4000 + 5000 + 1300);
+  eq('reserva e fora à parte', al.reserva + ' | ' + al.fora.map(x => x.nome + ' ' + x.valor).join(), '10000 | Cauã 2900');
+  const C = Object.fromEntries(al.classes.map(l => [l.chave, l]));
+  eq('classe: cripto 6300 de 10300', +C.CRIPTO.pct.toFixed(2), +(6300 / 10300 * 100).toFixed(2));
+  eq('classe: cripto 61% contra 40 ± 10 está acima', C.CRIPTO.estado, 'acima');
+  eq('classe: RF abaixo, e falta em R$', C.RF.estado + ' ' + Math.round(C.RF.falta), 'abaixo ' + Math.round(0.6 * 10300 - 4000));
+  ok('classe: BOLSA com alvo 0 aparece mesmo zerada', C.BOLSA && C.BOLSA.alvo === 0 && C.BOLSA.estado === 'dentro');
+  ok('classe: OUTRO sem alvo e sem valor não aparece', !C.OUTRO);
+  const A = Object.fromEntries(al.ativos.map(l => [l.chave, l]));
+  eq('ativo: WBTC conta como BTC', A['CRIPTO/BTC'].valor, 3500);
+  eq('ativo: SOL de Hold e Risco (Cauã fora)', A['CRIPTO/SOL'].valor, 1700);
+  eq('ativo: Outras = PONKE + manual sem ativo', A['CRIPTO/OUTRAS'].valor, 800 + 300);
+  eq('ativo: a base é a cripto da classe (com o manual)', al.baseCripto, 6300);
+  eq('ativo: banda própria (Outras ± 5) vence a PADRAO', A['CRIPTO/OUTRAS'].banda, 5);
+  eq('modo: DeFi da carteira Risco, sobre a cripto das carteiras', +al.modo.pct.toFixed(2), +(1000 / 6000 * 100).toFixed(2));
+  ok('fora da banda lista classe e ativo', al.foraDaBanda.some(l => l.chave === 'CRIPTO'));
+  eq('prioridade e piso passam adiante', JSON.stringify([al.prioridade, al.piso]), JSON.stringify([{ RESERVA: 50 }, { CRIPTO: 40 }]));
+
+  const sem = ctx.alocacaoDe(pt, cr, {}, ctx.metasVigentes([], '2027-02'));
+  ok('sem política: temPolitica falso e tudo "sem alvo"', !sem.temPolitica && sem.classes.every(l => l.estado === 'sem alvo'));
+  eq('sem política: base é o patrimônio sem a Reserva', sem.base, 4000 + 5000 + 1300 + 2900);
+  eq('sem política: ativos pelo peso, maior primeiro', sem.ativos.map(l => l.nome).join(), 'BTC,SOL,PONKE,Lançado à mão');
+  eq('sem banda: estado "sem banda"', ctx.linhaAloc('X', 'X', 50, 100, 40, null).estado, 'sem banda');
+  eq('dentro na borda da banda', ctx.linhaAloc('X', 'X', 50, 100, 40, 10).estado, 'dentro');
 }
 
 console.log('\n' + '='.repeat(52));

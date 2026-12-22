@@ -177,7 +177,7 @@ var COLS_INVEST_MOV  = ['mov_id','investment_id','data','tipo','valor','valor_li
 // Quantidade e preço vão como TEXTO em notação JS ("2.09e-8"): o formato
 // numérico da planilha arredondaria o preço de um token de centavo para zero.
 var ABA_CR_CARTEIRAS  = 'CRIPTO_CARTEIRAS';
-var COLS_CR_CARTEIRAS = ['endereco','rede','caixa','rotulo','ativa'];
+var COLS_CR_CARTEIRAS = ['endereco','rede','caixa','rotulo','ativa','modo']; // modo: SPOT|DEFI (E3-H3), só o app usa
 var ABA_CR_POSICOES   = 'CR_POSICOES';
 var COLS_CR_POSICOES  = ['endereco','chain','token','simbolo','nome','qtd','preco_usd','valor_usd',
                          'valor_brl','fonte','lido_em','atualizado_em'];

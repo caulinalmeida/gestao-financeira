@@ -335,9 +335,9 @@ mov_id | investment_id | data | tipo | valor | valor_liquido | ir | iof | atuali
 
 **CRIPTO_CARTEIRAS** (escrita pelo app em Cadastros › Carteiras; os endereços ficam SÓ aqui)
 ```
-endereco | rede | caixa | rotulo | ativa
+endereco | rede | caixa | rotulo | ativa | modo
 ```
-`rede` é `SOLANA`, `EVM` (Ethereum, Base e Arbitrum, mesmo endereço) ou `BTC`, deduzida do formato. `ativa` é `SIM`/`NAO`.
+`rede` é `SOLANA`, `EVM` (Ethereum, Base e Arbitrum, mesmo endereço) ou `BTC`, deduzida do formato. `ativa` é `SIM`/`NAO`. `modo` (E3-H3) é `SPOT`/`DEFI`, o padrão das posições da carteira; linha sem a coluna é `SPOT`.
 
 **CR_POSICOES** (a foto de agora, carteira × token, reescrita a cada sync; carteira que falhou mantém a anterior)
 ```
@@ -373,6 +373,7 @@ A `chave` vem do **conteúdo** da linha, não do id — contas e investimentos r
 tipo | chave | valor | mes_inicio | mes_fim | obs
 ```
 - `tipo`: `REGRA` (chave `NEC`/`DES`/`INV`, valor em %), `TETO` (chave = categoria, R$), `APORTE` (chave `MENSAL`, R$) e `META` (chave `RESERVA`, R$).
+- A política de investimento (E3-H3), todos em %: `ALOC` (chave `RF`/`CRIPTO`/`BOLSA`/`OUTRO`, `CRIPTO/<SÍMBOLO>`, `CRIPTO/OUTRAS` ou `MODO/DEFI`), `BANDA` (p.p.; a chave de um ALOC ou `PADRAO`), `PRIORIDADE` (chave = a de uma META), `PISO` (chave `CRIPTO`) e `FORA` (chave = nome da caixa; 1 fora, 0 dentro). Nesses, **zero é valor**: `PRIORIDADE 0` a partir de um mês desliga a prioridade. Só a `BANDA` precisa ser maior que zero.
 - **Vigência:** para cada tipo+chave vale a linha de `mes_inicio` mais recente que já começou e não terminou (`metasVigentes()`). Por isso uma fase nova substitui a anterior **sem precisar fechar a antiga**, e a troca no mês da mudança é só uma linha com `mes_inicio` novo.
 - **Na REGRA, NEC e DES são TETOS e INV é PISO.** A soma não precisa dar 100, porque o que sobra é folga. Só soma acima de 100 é aviso.
 - `mes_inicio`/`mes_fim` são **texto** (`garantirAbas()` formata as colunas como `@`). Se alguém digitar uma data na planilha, `parseMesMeta()` ainda entende `01/04/2027`. O que não der para ler volta intacto e vira aviso no editor, em vez de virar "vale sempre" em silêncio.
@@ -439,6 +440,19 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
   `CR_PRECOS` começou em 22/12/2026.
 - Estrutura do mockup v3 aprovado: KPIs que levam às seções, e seções numeradas (Patrimônio, Risco, Posições) com
   uma linha técnica cada. Mercado (H5) e o aporte (H4) entram como seções novas; os alertas (H8) ficam em Cadastros.
+
+### A política de alocação (E3-H3)
+- **A base da alocação** é o patrimônio sem a classe Reserva (tem META e PRIORIDADE) e sem as caixas `FORA`
+  (caixa com dono ou função própria). Os % por classe valem sobre ela; dentro da cripto, a base é a cripto dela
+  (o lançado à mão entra, e por não ter ativo cai em `CRIPTO/OUTRAS`). `alocacaoDe()` é a função pura; a tela é a
+  seção Risco de Investimentos, e o editor é Cadastros › Plano › Política de investimento.
+- **Ativo de base:** token embrulhado e stake líquido contam no alvo do ativo de que derivam (`ATIVO_BASE`: JitoSOL
+  é SOL, WBTC é BTC). É fato técnico do token, por isso mora no código.
+- **Spot × DeFi**, nesta ordem: o ajuste `TOKEN` com `classificacao` `SPOT`/`DEFI` (trocado em Cadastros ›
+  Carteiras, token a token), stake líquido é DeFi, e o `modo` da carteira.
+- **Avisos:** cada nível do ALOC (classes; dentro da cripto) soma 100, conferido nos meses em que ele muda.
+- `PRIORIDADE` e `PISO` só são guardados e mostrados na H3; quem os usa é o `sugerirAporte` (H4), e o PISO
+  depende da zona de mercado (H5).
 
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms

@@ -433,7 +433,42 @@ const TIPOS_META={
   TETO:{rotulo:"Teto por categoria (R$)",chaves:null},   // chave = categoria
   APORTE:{rotulo:"Aporte do mês (R$)",chaves:["MENSAL"]},
   META:{rotulo:"Meta de saldo (R$)",chaves:["RESERVA"]},
+  // A política de investimento (E3-H3). Os valores são %, e ZERO vale: "BOLSA 0
+  // a partir de março" é uma vigência, assim como "PRIORIDADE 0" desliga a
+  // prioridade. Só a BANDA precisa ser maior que zero.
+  ALOC:{rotulo:"Alocação alvo (%)",chaves:null},          // chave: chaveAlocValida
+  BANDA:{rotulo:"Banda de tolerância (p.p.)",chaves:null}, // chave: a do ALOC, ou PADRAO
+  PRIORIDADE:{rotulo:"Prioridade no aporte (%)",chaves:null}, // chave: a de uma META
+  PISO:{rotulo:"Piso em zona de compra (%)",chaves:["CRIPTO"]},
+  FORA:{rotulo:"Caixa fora da alocação (1 fora, 0 dentro)",chaves:null}, // chave: nome da caixa
 };
+/**
+ * A soma de cada nível da alocação que tem alguma chave: as classes e o que
+ * fica dentro da cripto. MODO/DEFI é uma fatia só (o resto é spot), não soma.
+ */
+function somasAloc(aloc){
+  const out=[];
+  const cls=Object.keys(aloc||{}).filter(k=>CLASSES_ALOC.includes(k));
+  if(cls.length) out.push({nivel:"por classe",soma:+cls.reduce((s,k)=>s+aloc[k],0).toFixed(2)});
+  const atv=Object.keys(aloc||{}).filter(k=>k.startsWith("CRIPTO/"));
+  if(atv.length) out.push({nivel:"dentro da cripto",soma:+atv.reduce((s,k)=>s+aloc[k],0).toFixed(2)});
+  return out;
+}
+/** Os tipos da política: percentuais, e não reais. */
+const TIPOS_POLITICA=["ALOC","BANDA","PRIORIDADE","PISO","FORA"];
+const TIPOS_PCT=["REGRA","ALOC","PRIORIDADE","PISO"];
+
+// As classes que a alocação divide (a Reserva fica fora: ela tem META e PRIORIDADE).
+const CLASSES_ALOC=["RF","CRIPTO","BOLSA","OUTRO"];
+/**
+ * Uma chave de ALOC: uma classe (RF, CRIPTO, BOLSA, OUTRO), um ativo dentro da
+ * cripto (CRIPTO/BTC, CRIPTO/SOL...; CRIPTO/OUTRAS junta o que não tiver chave
+ * própria) ou o modo (MODO/DEFI: quanto da cripto em DeFi; o resto é spot).
+ */
+function chaveAlocValida(k){
+  const s=String(k||"").toUpperCase();
+  return CLASSES_ALOC.includes(s)||/^CRIPTO\/[A-Z0-9.]{2,15}$/.test(s)||s==="MODO/DEFI";
+}
 
 /**
  * Mês de uma célula de METAS, tolerante ao que o Sheets faz com data digitada à
@@ -490,12 +525,18 @@ function metasVigentes(metas,mesRef){
     const atual=escolhida[k];
     if(!atual||(m.mesInicio||"")>=(atual.mesInicio||"")) escolhida[k]=m;
   });
-  const out={regra:{},tetos:{},aporte:null,metas:{}};
+  const out={regra:{},tetos:{},aporte:null,metas:{},aloc:{},banda:{},prioridade:{},piso:{},fora:[]};
   Object.values(escolhida).forEach(m=>{
+    const K=m.chave.toUpperCase();
     if(m.tipo==="REGRA") out.regra[m.chave]=m.valor;
     else if(m.tipo==="TETO") out.tetos[m.chave]=m.valor;
     else if(m.tipo==="APORTE") out.aporte={valor:m.valor,desde:m.mesInicio,ate:m.mesFim,obs:m.obs};
     else if(m.tipo==="META") out.metas[m.chave]=m.valor;
+    else if(m.tipo==="ALOC") out.aloc[K]=m.valor;
+    else if(m.tipo==="BANDA") out.banda[K]=m.valor;
+    else if(m.tipo==="PRIORIDADE") out.prioridade[K]=m.valor;
+    else if(m.tipo==="PISO") out.piso[K]=m.valor;
+    else if(m.tipo==="FORA"&&m.valor>0) out.fora.push(m.chave);
   });
   return out;
 }
@@ -515,7 +556,25 @@ function avisosMetas(metas){
     if(m.mesInicio&&!ehMesKey(m.mesInicio)) av.push(`${n}: mês inicial "${m.mesInicio}" ilegível (use 2027-04).`);
     if(m.mesFim&&!ehMesKey(m.mesFim)) av.push(`${n}: mês final "${m.mesFim}" ilegível (use 2027-04).`);
     if(ehMesKey(m.mesInicio)&&ehMesKey(m.mesFim)&&m.mesFim<m.mesInicio) av.push(`${n}: termina antes de começar.`);
-    if(!(Number(m.valor)>0)) av.push(`${n}: valor precisa ser maior que zero.`);
+    const v=Number(m.valor);
+    if(TIPOS_POLITICA.includes(m.tipo)&&m.tipo!=="BANDA"){
+      if(!(v>=0)) av.push(`${n}: valor não pode ser negativo.`);
+    }else if(!(v>0)) av.push(`${n}: valor precisa ser maior que zero.`);
+    if(TIPOS_PCT.includes(m.tipo)&&v>100) av.push(`${n}: ${v}% passa de 100%.`);
+    if(m.tipo==="ALOC"&&!chaveAlocValida(m.chave))
+      av.push(`${n}: ALOC "${m.chave||"(vazia)"}" não existe (use RF, CRIPTO, BOLSA, OUTRO, CRIPTO/BTC, MODO/DEFI…).`);
+    if(m.tipo==="BANDA"&&!(chaveAlocValida(m.chave)||m.chave.toUpperCase()==="PADRAO"))
+      av.push(`${n}: BANDA "${m.chave||"(vazia)"}" precisa ser uma chave de ALOC ou PADRAO.`);
+    if(m.tipo==="PRIORIDADE"&&!(metas||[]).some(x=>x.tipo==="META"&&normalize(x.chave)===normalize(m.chave)))
+      av.push(`${n}: PRIORIDADE "${m.chave||"(vazia)"}" sem META com essa chave: ela só vale enquanto a caixa está abaixo da meta.`);
+    if(m.tipo==="FORA"&&!String(m.chave||"").trim()) av.push(`${n}: FORA precisa do nome da caixa.`);
+  });
+  // A alocação soma 100 em cada nível, conferida nos meses em que ela muda.
+  const iniAloc=[...new Set((metas||[]).filter(m=>m.tipo==="ALOC"&&ehMesKey(m.mesInicio)).map(m=>m.mesInicio))].sort();
+  iniAloc.forEach(mes=>{
+    somasAloc(metasVigentes(metas,mes).aloc).forEach(s=>{
+      if(Math.abs(s.soma-100)>0.01) av.push(`Alocação ${s.nivel} a partir de ${mes}: soma ${s.soma}%, e precisa dar 100%.`);
+    });
   });
   // A regra só é checada nos meses em que ela muda — é onde um erro aparece.
   const inicios=[...new Set((metas||[]).filter(m=>m.tipo==="REGRA"&&ehMesKey(m.mesInicio)).map(m=>m.mesInicio))].sort();
@@ -1082,15 +1141,20 @@ function chaveToken(chain,token){
   return `${chain||""}:${/^0x/i.test(t)?t.toLowerCase():t}`;
 }
 
-// CRIPTO_CARTEIRAS: endereco | rede | caixa | rotulo | ativa
+// CRIPTO_CARTEIRAS: endereco | rede | caixa | rotulo | ativa | modo
+// modo (E3-H3) é o padrão das posições da carteira: SPOT ou DEFI. Linha antiga,
+// sem a coluna, é SPOT.
+const MODOS_CRIPTO=["SPOT","DEFI"];
 function rowToCarteira(row){
   const endereco=String(row[0]||"").trim();
+  const modo=String(row[5]||"").trim().toUpperCase();
   return{id:uid(),endereco,rede:String(row[1]||"").trim().toUpperCase()||redeDoEndereco(endereco),
     caixa:String(row[2]||"").trim(),rotulo:String(row[3]||"").trim(),
-    ativa:String(row[4]||"").trim().toUpperCase()!=="NAO"};
+    ativa:String(row[4]||"").trim().toUpperCase()!=="NAO",modo:MODOS_CRIPTO.includes(modo)?modo:"SPOT"};
 }
 function carteiraToRow(c){
-  return[c.endereco,c.rede||redeDoEndereco(c.endereco),c.caixa||"",c.rotulo||"",c.ativa===false?"NAO":"SIM"];
+  return[c.endereco,c.rede||redeDoEndereco(c.endereco),c.caixa||"",c.rotulo||"",c.ativa===false?"NAO":"SIM",
+    c.modo==="DEFI"?"DEFI":"SPOT"];
 }
 
 // CR_POSICOES: endereco | chain | token | simbolo | nome | qtd | preco_usd |
@@ -1279,6 +1343,99 @@ function patrimonioDe(rf,cr,manual,metasVig){
   const total=lista.reduce((s,x)=>s+x.total,0);
   return{total,caixas:lista,
     classes:Object.entries(CLASSES_PATRIMONIO).map(([k,c])=>({k,...c,valor:cls[k],pct:total>0?cls[k]/total*100:0}))};
+}
+
+// ── A política de alocação (E3-H3) ───────────────────────────────────────────
+// O ativo de base de um token embrulhado ou de stake líquido: é o mesmo risco
+// de preço, então conta no alvo do ativo. É fato técnico do token, não plano.
+const ATIVO_BASE={WBTC:"BTC",CBBTC:"BTC",TBTC:"BTC",WETH:"ETH",STETH:"ETH",WSTETH:"ETH",CBETH:"ETH",
+  WEETH:"ETH",RETH:"ETH",WSOL:"SOL",JITOSOL:"SOL",MSOL:"SOL",BSOL:"SOL",JUPSOL:"SOL",INF:"SOL"};
+// Stake líquido é DeFi por natureza: o token só existe porque o SOL/ETH está em stake.
+const STAKE_LIQUIDO=new Set(["STETH","WSTETH","CBETH","WEETH","RETH","JITOSOL","MSOL","BSOL","JUPSOL","INF"]);
+const baseDoAtivo=s=>{const k=String(s||"").toUpperCase();return ATIVO_BASE[k]||k;};
+
+/**
+ * Spot ou DeFi, nesta ordem: o que o usuário disse do token (ajuste TOKEN,
+ * `classificacao`), stake líquido, e o padrão da carteira.
+ */
+function modoDaPosicao(p,carteira,ajustes){
+  const cl=ajustes?.[chaveAjuste("TOKEN",p.chave)]?.classificacao;
+  if(MODOS_CRIPTO.includes(cl)) return cl;
+  if(STAKE_LIQUIDO.has(String(p.simbolo||"").toUpperCase())) return "DEFI";
+  return carteira?.modo==="DEFI"?"DEFI":"SPOT";
+}
+
+/**
+ * Uma linha da comparação: o atual contra o alvo e a banda. A banda é em
+ * pontos percentuais em volta do alvo. `falta` é quanto em R$ levaria ao alvo
+ * (positivo: comprar; negativo: está acima).
+ */
+function linhaAloc(chave,nome,valor,base,alvo,banda,cor){
+  const pct=base>0?valor/base*100:0;
+  const desvio=alvo==null?null:pct-alvo;
+  const estado=alvo==null?"sem alvo":banda==null?"sem banda"
+    :desvio>banda?"acima":desvio<-banda?"abaixo":"dentro";
+  return{chave,nome,valor,pct,alvo,banda,desvio,estado,cor,
+    falta:alvo==null?null:alvo/100*base-valor};
+}
+
+/**
+ * A carteira de hoje contra a política vigente (E3-H3).
+ *
+ * A BASE da alocação é o patrimônio menos (1) a Reserva, que tem META e
+ * PRIORIDADE próprias, e (2) as caixas marcadas FORA (uma caixa com dono ou
+ * função própria). É sobre ela que valem os % por classe. Dentro da cripto, a
+ * base é a cripto dessa mesma carteira; o ativo sem chave própria cai em
+ * CRIPTO/OUTRAS. A banda de uma chave sem BANDA própria é a PADRAO.
+ *
+ * Função pura, sem nome de caixa nem número: tudo vem de `vig`.
+ */
+function alocacaoDe(pt,cr,ajustes,vig){
+  const v=vig||{};
+  const aloc=v.aloc||{},bandas=v.banda||{};
+  const foraK=new Set((v.fora||[]).map(normalize));
+  const banda=k=>bandas[k]??bandas.PADRAO??null;
+  const cls={RF:0,CRIPTO:0,BOLSA:0,OUTRO:0};
+  const fora=[];let reserva=0;
+  (pt?.caixas||[]).forEach(x=>{
+    if(foraK.has(normalize(x.nome))){fora.push({nome:x.nome,valor:x.total});return;}
+    if(x.meta!=null) reserva+=x.rf; else cls.RF+=x.rf;
+    cls.CRIPTO+=x.cripto;cls.BOLSA+=x.bolsa;cls.OUTRO+=x.outro;
+  });
+  const base=cls.RF+cls.CRIPTO+cls.BOLSA+cls.OUTRO;
+  const classes=CLASSES_ALOC.map(k=>linhaAloc(k,CLASSES_PATRIMONIO[k].nome,cls[k],base,aloc[k],banda(k),CLASSES_PATRIMONIO[k].cor))
+    .filter(l=>l.valor>0.005||l.alvo!=null);
+
+  // A cripto que conta (carteira ativa, caixa dentro), por ativo de base e por modo.
+  const porAtivo={};let defi=0,criptoCarteiras=0;
+  (cr?.carteiras||[]).filter(c=>c.ativa&&!foraK.has(normalize(c.caixa||SEM_CAIXA))).forEach(c=>c.avaliadas.forEach(p=>{
+    const b=baseDoAtivo(p.simbolo);
+    porAtivo[b]=(porAtivo[b]||0)+p.valorBrl;criptoCarteiras+=p.valorBrl;
+    if(modoDaPosicao(p,c,ajustes)==="DEFI") defi+=p.valorBrl;
+  }));
+  // A cripto lançada à mão entra na classe, mas não tem ativo: vai para OUTRAS.
+  const baseCripto=cls.CRIPTO;
+  const manualCripto=Math.max(0,baseCripto-criptoCarteiras);
+  const chavesAtivo=Object.keys(aloc).filter(k=>k.startsWith("CRIPTO/")&&k!=="CRIPTO/OUTRAS").map(k=>k.slice(7));
+  let ativos;
+  if(chavesAtivo.length||aloc["CRIPTO/OUTRAS"]!=null){
+    let outras=manualCripto;
+    Object.entries(porAtivo).forEach(([a,val])=>{if(!chavesAtivo.includes(a)) outras+=val;});
+    ativos=[...chavesAtivo.map(a=>linhaAloc("CRIPTO/"+a,a,porAtivo[a]||0,baseCripto,aloc["CRIPTO/"+a],banda("CRIPTO/"+a))),
+      linhaAloc("CRIPTO/OUTRAS","Outras",outras,baseCripto,aloc["CRIPTO/OUTRAS"],banda("CRIPTO/OUTRAS"))]
+      .filter(l=>l.valor>0.005||l.alvo!=null);
+  }else{
+    // Sem alvo por ativo: mostra o peso de cada um, para a política nascer olhando para ele.
+    ativos=Object.entries(porAtivo).sort((a,b)=>b[1]-a[1])
+      .map(([a,val])=>linhaAloc("CRIPTO/"+a,a,val,baseCripto,null,null));
+    if(manualCripto>0.005) ativos.push(linhaAloc("CRIPTO/OUTRAS","Lançado à mão",manualCripto,baseCripto,null,null));
+  }
+  const modo=linhaAloc("MODO/DEFI","DeFi",defi,criptoCarteiras,aloc["MODO/DEFI"],banda("MODO/DEFI"));
+  const linhas=[...classes,...ativos,modo];
+  return{base,reserva,fora,classes,ativos,modo,baseCripto,
+    temPolitica:Object.keys(aloc).length>0,
+    foraDaBanda:linhas.filter(l=>l.estado==="acima"||l.estado==="abaixo"),
+    prioridade:v.prioridade||{},piso:v.piso||{}};
 }
 
 /**
@@ -2427,8 +2584,14 @@ function CategoriaSelect({value,onChange,vazio,style}){
  * que falta — cada pendência se resolve ali mesmo, sem ir ao dicionário.
  */
 /** Como mostrar o valor de um item do plano: regra em %, o resto em reais. */
-const fmtMeta=(tipo,v)=>v==null?"—":tipo==="REGRA"?`${v}%`:fmtBRL0(v);
-const NOME_CHAVE={NEC:"Necessidades",DES:"Desejos",INV:"Investimento",MENSAL:"Aporte mensal",RESERVA:"Reserva"};
+const fmtMeta=(tipo,v)=>v==null?"—":TIPOS_PCT.includes(tipo)?`${v}%`:tipo==="BANDA"?`± ${v} p.p.`
+  :tipo==="FORA"?(v>0?"fora":"dentro"):fmtBRL0(v);
+const NOME_CHAVE={NEC:"Necessidades",DES:"Desejos",INV:"Investimento",MENSAL:"Aporte mensal",RESERVA:"Reserva",
+  RF:"Renda fixa",CRIPTO:"Cripto",BOLSA:"Bolsa",OUTRO:"Outros","CRIPTO/OUTRAS":"Outras (sem alvo próprio)",
+  "MODO/DEFI":"DeFi (stake, LP, carteira DeFi)",PADRAO:"Padrão (chave sem banda própria)"};
+/** Nome de exibição de uma chave da METAS. CRIPTO/BTC vira BTC. */
+const nomeChave=ch=>NOME_CHAVE[String(ch).toUpperCase()]||NOME_CHAVE[ch]||(/^CRIPTO\//i.test(ch)?String(ch).slice(7).toUpperCase():ch);
+const SUGESTOES_ALOC=["CRIPTO/BTC","CRIPTO/ETH","CRIPTO/SOL","CRIPTO/OUTRAS"];
 
 /**
  * Plano como cadastro: cada item com o valor que vale no mês aberto e o
@@ -2437,7 +2600,7 @@ const NOME_CHAVE={NEC:"Necessidades",DES:"Desejos",INV:"Investimento",MENSAL:"Ap
  * valia nele. Nada de fase de vida na tela: daqui a cinco anos é o mesmo
  * cadastro, com mais linhas. Por trás, a mesma aba METAS, sem migração.
  */
-function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar}){
+function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar,nomesCaixas}){
   const [aberto,setAberto]=useState({});
   const [modal,setModal]=useState(null);      // {tipo,chave,novaCategoria?}
   const [form,setForm]=useState({mes:"",valor:"",obs:"",chave:""});
@@ -2445,46 +2608,72 @@ function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar}){
   const avisos=avisosMetas(metas);
   const tetos=[...new Set((metas||[]).filter(m=>m.tipo==="TETO"&&m.chave).map(m=>m.chave))]
     .sort((a,b)=>Object.keys(GRUPOS).indexOf(CATEGORIAS[a])-Object.keys(GRUPOS).indexOf(CATEGORIAS[b])||a.localeCompare(b));
-  const vale=(tipo,chave)=>tipo==="REGRA"?vig.regra[chave]:tipo==="TETO"?vig.tetos[chave]
+  // Política: a linha vigente é a de início mais recente que já começou, a
+  // mesma regra do metasVigentes (e vigenciasDe ordena por início, desc).
+  const vale=(tipo,chave)=>TIPOS_POLITICA.includes(tipo)?vigenciasDe(metas,tipo,chave).find(m=>metaValeEm(m,mesRef))?.valor
+    :tipo==="REGRA"?vig.regra[chave]:tipo==="TETO"?vig.tetos[chave]
     :tipo==="APORTE"?vig.aporte?.valor:vig.metas[chave];
+  const chavesDe=(tipo,filtro)=>[...new Set((metas||[]).filter(m=>m.tipo===tipo&&m.chave&&(!filtro||filtro(m.chave))).map(m=>m.chave))].sort();
+  const chavesAtivo=chavesDe("ALOC",k=>/^CRIPTO\//i.test(k))
+    .sort((x,y)=>(/OUTRAS$/i.test(x)-/OUTRAS$/i.test(y))||((vale("ALOC",y)??-1)-(vale("ALOC",x)??-1))||x.localeCompare(y));
+  const chavesMeta=chavesDe("META");
+  const somaClasses=CLASSES_ALOC.reduce((s,k)=>s+(vig.aloc[k]||0),0);
+  const somaAtivos=Object.entries(vig.aloc).filter(([k])=>k.startsWith("CRIPTO/")).reduce((s,[,v])=>s+v,0);
   const desde=(tipo,chave)=>vigenciasDe(metas,tipo,chave).find(m=>metaValeEm(m,mesRef))?.mesInicio;
 
   const abrir=(tipo,chave)=>{
-    setForm({mes:mesProximo(mesRef),valor:chave?String(vale(tipo,chave)??""):"",obs:"",chave:chave||""});
-    setModal({tipo,chave});
+    const atual=chave?vale(tipo,chave):null;
+    setForm({mes:mesProximo(mesRef),valor:atual!=null?String(atual):tipo==="FORA"?"1":"",obs:"",chave:chave||""});
+    setModal({tipo,chave,prefixo:tipo==="ALOC"&&!chave?"CRIPTO/":""});
   };
-  const chaveForm=modal?.chave||form.chave;
+  // A chave digitada: ativo de cripto vira CRIPTO/<SÍMBOLO>; o resto, maiúscula (menos FORA, que é nome de caixa).
+  const chaveForm=modal?.chave||(modal?.prefixo&&form.chave.trim()
+    ?modal.prefixo+form.chave.trim().toUpperCase().replace(/^CRIPTO\//,"")
+    :modal?.tipo==="FORA"||modal?.tipo==="TETO"?form.chave:form.chave.trim().toUpperCase());
   const valorNum=parseBRL(form.valor);
-  const erro=!chaveForm?"Escolha a categoria."
+  const pol=TIPOS_POLITICA.includes(modal?.tipo);
+  const erro=!chaveForm?(modal?.tipo==="TETO"?"Escolha a categoria.":modal?.tipo==="FORA"?"Escolha a caixa.":"Escolha a chave.")
+    :modal?.tipo==="ALOC"&&!chaveAlocValida(chaveForm)?"Ativo: use o símbolo (BTC, SOL, ETH...).":
+    modal?.tipo==="BANDA"&&!(chaveAlocValida(chaveForm)||chaveForm==="PADRAO")?"A banda vale para uma chave de alocação ou PADRAO."
     :!ehMesKey(form.mes)?"Escolha o mês em que começa."
-    :!(valorNum>0)?"O valor precisa ser maior que zero."
-    :modal?.tipo==="REGRA"&&valorNum>100?"Porcentagem acima de 100.":"";
+    :pol&&!String(form.valor).trim()?"Digite o valor."
+    :pol&&modal.tipo!=="BANDA"?(valorNum<0?"O valor não pode ser negativo.":"")
+    :!(valorNum>0)?"O valor precisa ser maior que zero.":"";
+  const erroFinal=erro||(TIPOS_PCT.includes(modal?.tipo)&&valorNum>100?"Porcentagem acima de 100.":"");
   const salvar=()=>{
-    if(erro) return;
+    if(erroFinal) return;
     onMetas(gravarVigencia(metas,{tipo:modal.tipo,chave:chaveForm,valor:valorNum,mesInicio:form.mes,obs:form.obs.trim()},uid()));
     setModal(null);
   };
 
-  const grupo=(titulo,desc,tipo,chaves)=>(
+  const grupo=(titulo,desc,tipo,chaves,extra)=>(
     <div className={cn(CARTAO_E2,"mb-3.5")}>
-      <div className="text-strong font-semibold">{titulo}</div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className="text-strong font-semibold">{titulo}</span>
+        {extra?.soma!=null&&(
+          <span className={cn("text-meta tabular-nums",Math.abs(extra.soma-100)>0.01?"text-gf-amber-600":"text-gf-text-dim")}>
+            soma em {mesLabelCurto(mesRef)}: {+extra.soma.toFixed(2)}%
+          </span>
+        )}
+      </div>
       <div className="text-small text-gf-text-dim">{desc}</div>
       <div className="mt-2">
         {chaves.length===0&&<p className="my-2 text-small text-gf-text-muted">Nenhum cadastrado.</p>}
         {chaves.map(ch=>{
           const hs=vigenciasDe(metas,tipo,ch);
           const k=tipo+"|"+ch;
-          const cor=tipo==="REGRA"?COR_GRUPO[ch]:tipo==="TETO"?COR_GRUPO[CATEGORIAS[ch]]:null;
+          const cor=tipo==="REGRA"?COR_GRUPO[ch]:tipo==="TETO"?COR_GRUPO[CATEGORIAS[ch]]
+            :tipo==="ALOC"?CLASSES_PATRIMONIO[ch]?.cor:null;
           const d=desde(tipo,ch);
           return(
             <div key={ch} className="border-b border-gf-border-soft py-2.5 last:border-b-0">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <span className="flex min-w-0 flex-1 basis-40 items-center gap-2 text-body">
                   {cor&&<PontoCor cor={cor}/>}
-                  <span className="truncate">{NOME_CHAVE[ch]||ch}</span>
+                  <span className="truncate">{nomeChave(ch)}</span>
                   {tipo==="REGRA"&&<span className="rounded bg-gf-surface-alt px-1.5 text-micro text-gf-text-dim">{SENTIDO_GRUPO[ch]}</span>}
                 </span>
-                <b className="w-20 text-right text-body tabular-nums">{fmtMeta(tipo,vale(tipo,ch))}</b>
+                <b className="w-24 text-right text-body tabular-nums">{fmtMeta(tipo,vale(tipo,ch))}</b>
                 <span className="w-28 text-meta text-gf-text-dim">
                   {d?`desde ${mesLabelCurto(d)}`
                     :(()=>{const f=hs.map(h=>h.mesInicio).filter(m=>ehMesKey(m)&&m>mesRef).sort()[0];
@@ -2512,7 +2701,7 @@ function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar}){
                       <span className="min-w-0 flex-1 truncate text-meta text-gf-text-muted">{h.obs}</span>
                       <button title="Apagar esta vigência" aria-label="Apagar esta vigência"
                         onClick={()=>onConfirmar({titulo:"Apagar esta vigência?",
-                          texto:`${NOME_CHAVE[ch]||ch}: ${fmtMeta(tipo,h.valor)} a partir de ${mesLabelCurto(h.mesInicio)}. Os meses dela passam a seguir a vigência anterior.`,
+                          texto:`${nomeChave(ch)}: ${fmtMeta(tipo,h.valor)} a partir de ${mesLabelCurto(h.mesInicio)}. Os meses dela passam a seguir a vigência anterior.`,
                           onConfirm:()=>onMetas(metas.filter(m=>m.id!==h.id))})}
                         className="gf-btn rounded p-1 text-gf-text-muted hover:text-gf-red-600"><X className="size-3.5"/></button>
                     </div>
@@ -2523,6 +2712,12 @@ function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar}){
           );
         })}
       </div>
+      {extra?.novo&&(
+        <button onClick={()=>abrir(tipo,"")}
+          className="gf-btn mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-gf-border px-3 text-small text-gf-text-dim hover:border-gf-teal-100 hover:text-gf-text">
+          <Plus className="size-4"/>{extra.novo}
+        </button>
+      )}
     </div>
   );
 
@@ -2551,36 +2746,86 @@ function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar}){
         <Plus className="size-4"/>Teto para outra categoria
       </button>
 
+      {/* A política de investimento (E3-H3). Vale para a carteira sem a Reserva e
+          sem as caixas fora; é o que a seção Risco de Investimentos compara. */}
+      <div className="mt-6 mb-2.5">
+        <div className="text-lead font-bold">Política de investimento</div>
+        <p className="mt-0.5 mb-0 text-small leading-relaxed text-gf-text-dim">
+          Como a carteira se divide. A base é o patrimônio sem a Reserva (que tem META e PRIORIDADE) e sem as caixas
+          fora da alocação. Investimentos › Risco compara o atual com o alvo e a banda.
+        </p>
+      </div>
+      {grupo("Alocação por classe","% da carteira em cada classe. Soma 100.","ALOC",CLASSES_ALOC,{soma:somaClasses})}
+      {grupo("Alocação dentro da cripto","% da cripto em cada ativo. Token embrulhado e stake líquido contam no ativo de base (JitoSOL é SOL); o que não tiver alvo próprio cai em Outras. Soma 100.",
+        "ALOC",chavesAtivo,{novo:"Alvo para um ativo",soma:chavesAtivo.length?somaAtivos:null})}
+      {grupo("Modo","% da cripto em DeFi; o resto é spot. O modo vem da carteira (Cadastros › Carteiras) e pode ser trocado token a token.","ALOC",["MODO/DEFI"])}
+      {grupo("Bandas","Tolerância em pontos percentuais em volta do alvo. Fora dela, a classe ou o ativo aparece como acima ou abaixo.",
+        "BANDA",[...new Set(["PADRAO",...chavesDe("BANDA").map(k=>k.toUpperCase())])],{novo:"Banda para uma chave"})}
+      {grupo("Prioridade no aporte","% do aporte que vai para a caixa enquanto ela estiver abaixo da META. Batida a meta, o % volta para a alocação.",
+        "PRIORIDADE",chavesMeta)}
+      {grupo("Piso em zona de compra","% mínimo do aporte (depois da prioridade) para a classe enquanto o BTC estiver em zona de compra (≤p35), mesmo acima do alvo. A zona chega com as leituras de mercado.","PISO",["CRIPTO"])}
+      {grupo("Caixas fora da alocação","Caixa com dono ou função própria: aparece no patrimônio, mas não entra na base da alocação.",
+        "FORA",chavesDe("FORA"),{novo:"Tirar uma caixa da alocação"})}
+
       {modal&&(
         <PainelResponsivo isMobile={isMobile} onClose={()=>setModal(null)}
-          titulo={`Nova vigência · ${modal.chave?(NOME_CHAVE[modal.chave]||modal.chave):"teto"}`}
+          titulo={`Nova vigência · ${modal.chave?nomeChave(modal.chave):({TETO:"teto",ALOC:"ativo",BANDA:"banda",FORA:"caixa fora"}[modal.tipo]||modal.tipo.toLowerCase())}`}
           descricao={modal.chave&&vale(modal.tipo,modal.chave)!=null
             ?`Hoje vale ${fmtMeta(modal.tipo,vale(modal.tipo,modal.chave))}. O passado não muda: cada mês continua com o valor que valia nele.`
             :"O passado não muda: cada mês continua com o valor que valia nele."}>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {!modal.chave&&(
+            {!modal.chave&&modal.tipo==="TETO"&&(
               <CampoEditor rot="Categoria">
                 <CategoriaSelect value={form.chave} vazio="Escolher…" onChange={v=>setForm(f=>({...f,chave:v}))}
                   style={isMobile?selM:sel}/>
+              </CampoEditor>
+            )}
+            {!modal.chave&&(modal.tipo==="ALOC"||modal.tipo==="BANDA")&&(
+              <CampoEditor rot={modal.tipo==="ALOC"?"Ativo (símbolo)":"Chave"}>
+                <input value={form.chave} list={"gf-chaves-"+modal.tipo} spellCheck={false} autoComplete="off"
+                  placeholder={modal.tipo==="ALOC"?"ex.: BTC":"ex.: CRIPTO"}
+                  onChange={e=>setForm(f=>({...f,chave:e.target.value}))} style={isMobile?inpM:inp}/>
+                <datalist id={"gf-chaves-"+modal.tipo}>
+                  {(modal.tipo==="ALOC"?SUGESTOES_ALOC.map(k=>k.slice(7))
+                    :[...CLASSES_ALOC,...SUGESTOES_ALOC,"MODO/DEFI",...chavesAtivo.map(k=>k.toUpperCase())])
+                    .filter((k,i,a)=>a.indexOf(k)===i).map(k=><option key={k} value={k}/>)}
+                </datalist>
+              </CampoEditor>
+            )}
+            {!modal.chave&&modal.tipo==="FORA"&&(
+              <CampoEditor rot="Caixa">
+                <select value={form.chave} onChange={e=>setForm(f=>({...f,chave:e.target.value}))} style={isMobile?selM:sel}>
+                  <option value="">Escolher…</option>
+                  {(nomesCaixas||[]).filter(n=>!chavesDe("FORA").includes(n)).map(n=><option key={n} value={n}>{n}</option>)}
+                </select>
               </CampoEditor>
             )}
             <CampoEditor rot="A partir de">
               <input type="month" value={form.mes} onChange={e=>setForm(f=>({...f,mes:e.target.value}))}
                 style={isMobile?inpM:inp}/>
             </CampoEditor>
-            <CampoEditor rot={modal.tipo==="REGRA"?"Valor (%)":"Valor (R$)"}>
-              <input value={form.valor} inputMode="decimal" onChange={e=>setForm(f=>({...f,valor:e.target.value}))}
-                style={isMobile?inpM:inp}/>
-            </CampoEditor>
+            {modal.tipo==="FORA"?(
+              <CampoEditor rot="Na alocação">
+                <select value={form.valor} onChange={e=>setForm(f=>({...f,valor:e.target.value}))} style={isMobile?selM:sel}>
+                  <option value="1">Fora da alocação</option>
+                  <option value="0">Dentro (volta a contar)</option>
+                </select>
+              </CampoEditor>
+            ):(
+              <CampoEditor rot={TIPOS_PCT.includes(modal.tipo)?"Valor (%)":modal.tipo==="BANDA"?"Tolerância (p.p.)":"Valor (R$)"}>
+                <input value={form.valor} inputMode="decimal" onChange={e=>setForm(f=>({...f,valor:e.target.value}))}
+                  style={isMobile?inpM:inp}/>
+              </CampoEditor>
+            )}
             <CampoEditor rot="Motivo (opcional)">
               <input value={form.obs} placeholder="ex.: aumento do condomínio"
                 onChange={e=>setForm(f=>({...f,obs:e.target.value}))} style={isMobile?inpM:inp}/>
             </CampoEditor>
           </div>
           <div className="mt-4 flex items-center justify-end gap-3">
-            {erro&&<span className="flex-1 text-small text-gf-amber-600">{erro}</span>}
+            {erroFinal&&<span className="flex-1 text-small text-gf-amber-600">{erroFinal}</span>}
             <button onClick={()=>setModal(null)} className="gf-btn rounded-lg px-3 py-2 text-small text-gf-text-dim">Cancelar</button>
-            <button onClick={salvar} disabled={!!erro}
+            <button onClick={salvar} disabled={!!erroFinal}
               className="gf-btn rounded-lg bg-gf-teal-600 px-3.5 py-2 text-small font-bold text-[#06241D] disabled:opacity-40">
               Salvar vigência
             </button>
@@ -2652,6 +2897,9 @@ const ROTULO_CHAVE={NEC:"Necessidades (teto)",DES:"Desejos (teto)",INV:"Investim
 /** O select de chave muda conforme o tipo: grupo, categoria ou chave fixa. */
 function ChaveMetaSelect({m,onChange,style}){
   if(m.tipo==="TETO") return <CategoriaSelect value={m.chave} vazio="Categoria…" onChange={onChange} style={style}/>;
+  // Chave livre (ALOC, BANDA, PRIORIDADE, FORA): texto, conferido pelo avisosMetas.
+  if(TIPOS_META[m.tipo]&&!TIPOS_META[m.tipo].chaves)
+    return <input value={m.chave} spellCheck={false} placeholder="chave" onChange={e=>onChange(e.target.value)} style={style}/>;
   const chaves=TIPOS_META[m.tipo]?.chaves||[];
   return(
     <select value={m.chave} onChange={e=>onChange(e.target.value)} style={style}>
@@ -2748,7 +2996,7 @@ function CardMetas({metas,onMetas,mesRef,isMobile}){
                   <CampoCard label="Chave" largo>
                     <ChaveMetaSelect m={m} onChange={v=>upd(m.id,"chave",v)} style={selM}/>
                   </CampoCard>
-                  <CampoCard label={m.tipo==="REGRA"?"Valor (%)":"Valor (R$)"}>{campoValor(m,inpM)}</CampoCard>
+                  <CampoCard label={TIPOS_PCT.includes(m.tipo)?"Valor (%)":m.tipo==="BANDA"?"Valor (p.p.)":m.tipo==="FORA"?"1 fora, 0 dentro":"Valor (R$)"}>{campoValor(m,inpM)}</CampoCard>
                   <CampoCard label="De">{campoMes(m,"mesInicio",inpM)}</CampoCard>
                   <CampoCard label="Até">{campoMes(m,"mesFim",inpM)}</CampoCard>
                   <CampoCard label="Obs" largo>
@@ -2787,7 +3035,7 @@ function CardMetas({metas,onMetas,mesRef,isMobile}){
  * As partes de Cadastros que vieram da Config: o plano, categorias e
  * dicionário, e pessoas. `secao` diz qual mostrar.
  */
-function PainelConfig({secao,dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertura,mesRef,onCategorizar,metas,onMetas,onConfirmar}){
+function PainelConfig({secao,dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,cobertura,mesRef,onCategorizar,metas,onMetas,onConfirmar,nomesCaixas}){
   const [nova,setNova]=useState("");
   const [filtroDict,setFiltroDict]=useState("");
   const [sort,toggleSort,definirSort]=useSort();
@@ -2813,7 +3061,8 @@ function PainelConfig({secao,dict,onDict,pessoas,onPessoas,usoDoDict,isMobile,co
   return(
     <div>
       {secao==="plano"&&<>
-        <CadPlano metas={metas} onMetas={onMetas} mesRef={mesRef} isMobile={isMobile} onConfirmar={onConfirmar}/>
+        <CadPlano metas={metas} onMetas={onMetas} mesRef={mesRef} isMobile={isMobile} onConfirmar={onConfirmar}
+          nomesCaixas={nomesCaixas}/>
         {/* A tabela crua continua, recolhida: é por ela que se corrige um "até"
             ou uma linha que a planilha devolveu ilegível. */}
         <details className="mt-5">
@@ -3807,7 +4056,7 @@ function fmtQtd(q){
  * A caixa (Hold, Risco...) é texto livre, como a dos CDBs, e pode repetir o
  * nome de uma caixa de renda fixa: uma caixa mistura classes.
  */
-function CadCarteiras({carteiras,posicoes,ajustes,status,nomesCaixas,onCarteiras,onIgnorar,
+function CadCarteiras({carteiras,posicoes,ajustes,status,nomesCaixas,onCarteiras,onIgnorar,onModoToken,
   onPedirSync,pedindoSync,onConfirmar,isMobile}){
   const [novo,setNovo]=useState({endereco:"",caixa:"",rotulo:""});
   const [aviso,setAviso]=useState("");
@@ -3832,7 +4081,7 @@ function CadCarteiras({carteiras,posicoes,ajustes,status,nomesCaixas,onCarteiras
   const adicionar=()=>{
     if(!podeAdicionar) return;
     onCarteiras([...carteiras,{id:uid(),endereco:novo.endereco.trim(),rede,caixa:novo.caixa.trim(),
-      rotulo:novo.rotulo.trim(),ativa:true}]);
+      rotulo:novo.rotulo.trim(),ativa:true,modo:"SPOT"}]);
     setNovo({endereco:"",caixa:novo.caixa,rotulo:""});
   };
   const editar=(id,patch)=>onCarteiras(carteiras.map(c=>c.id===id?{...c,...patch}:c));
@@ -3944,6 +4193,11 @@ function CadCarteiras({carteiras,posicoes,ajustes,status,nomesCaixas,onCarteiras
               <input value={c.caixa} list="gf-caixas-cripto" onChange={e=>editar(c.id,{caixa:e.target.value})}
                 aria-label="Caixa" placeholder="Caixa"
                 style={{...campo,maxWidth:isMobile?undefined:130,borderColor:c.caixa?C.border:C.amber600}}/>
+              <select value={c.modo==="DEFI"?"DEFI":"SPOT"} onChange={e=>editar(c.id,{modo:e.target.value})}
+                aria-label="Modo das posições" title="O modo padrão das posições desta carteira, para a alocação spot × DeFi"
+                style={{...(isMobile?selM:sel),width:isMobile?undefined:90}}>
+                <option value="SPOT">Spot</option><option value="DEFI">DeFi</option>
+              </select>
               <div className="flex shrink-0 gap-1.5">
                 {botaoTok(c.ativa?"Pausar":"Retomar",c.ativa?"Parar de ler e de somar, sem apagar":"Voltar a ler",
                   ()=>editar(c.id,{ativa:!c.ativa}))}
@@ -3964,7 +4218,17 @@ function CadCarteiras({carteiras,posicoes,ajustes,status,nomesCaixas,onCarteiras
                   {c.ignoradas.length>0?` · ${c.ignoradas.length} ignorada${c.ignoradas.length>1?"s":""}`:""}
                 </summary>
                 <div className="mt-1 border-l border-gf-border-soft pl-3">
-                  {c.avaliadas.map(p=>linhaPos(p,botaoTok("Ignorar","Não contar este token, em nenhuma carteira",()=>onIgnorar(p.chave,true))))}
+                  {c.avaliadas.map(p=>{
+                    const modo=modoDaPosicao(p,c,ajustes);
+                    const proprio=MODOS_CRIPTO.includes(ajustes?.[chaveAjuste("TOKEN",p.chave)]?.classificacao);
+                    return linhaPos(p,<>
+                      {botaoTok(modo==="DEFI"?"DeFi":"Spot",
+                        proprio?"Modo escolhido por você para este token. Clique para trocar"
+                          :"Modo que vem da carteira (ou do stake líquido). Clique para fixar o outro neste token",
+                        ()=>onModoToken(p.chave,modo==="DEFI"?"SPOT":"DEFI"))}
+                      {botaoTok("Ignorar","Não contar este token, em nenhuma carteira",()=>onIgnorar(p.chave,true))}
+                    </>);
+                  })}
                   {c.ignoradas.length>0&&(
                     <div className="mt-1.5">
                       <div className="text-micro uppercase tracking-wide text-gf-text-muted">Ignoradas</div>
@@ -4051,13 +4315,91 @@ function LinhaDiaria({serie,cor}){
   );
 }
 
+const TOM_ESTADO={dentro:"ok",acima:"warn",abaixo:"warn","sem banda":"info","sem alvo":"info"};
+const ROTULO_ESTADO={dentro:"dentro da banda",acima:"acima da banda",abaixo:"abaixo da banda","sem banda":"sem banda","sem alvo":"sem alvo"};
+
+/**
+ * Uma linha de atual × alvo × banda. A régua vai de 0 a 100%: a faixa clara é
+ * a banda, o traço é o alvo e a barra é o atual.
+ */
+function LinhaAloc({l,cor}){
+  const b=l.alvo!=null&&l.banda!=null?[Math.max(0,l.alvo-l.banda),Math.min(100,l.alvo+l.banda)]:null;
+  return(
+    <div className="border-b border-gf-border-soft py-2 last:border-b-0">
+      <div className="flex items-center gap-2">
+        {(l.cor||cor)&&<PontoCor cor={l.cor||cor}/>}
+        <span className="min-w-0 flex-1 truncate text-body font-medium">{l.nome}</span>
+        <span className="text-body font-bold tabular-nums">{pctBR(l.pct)}</span>
+        <Selo tom={TOM_ESTADO[l.estado]}>{ROTULO_ESTADO[l.estado]}</Selo>
+      </div>
+      <div className="relative mt-1.5 h-2 rounded-full bg-gf-surface-alt" aria-hidden="true">
+        {b&&<span className="absolute inset-y-0 rounded-full bg-gf-border" style={{left:b[0]+"%",width:(b[1]-b[0])+"%"}}/>}
+        <span className="absolute inset-y-0 left-0 rounded-full" style={{width:Math.min(100,l.pct)+"%",background:l.cor||cor,opacity:.85}}/>
+        {l.alvo!=null&&<span className="absolute -inset-y-0.5 w-0.5 rounded bg-gf-text" style={{left:`calc(${Math.min(100,l.alvo)}% - 1px)`}}/>}
+      </div>
+      <div className="mt-1 text-meta text-gf-text-dim tabular-nums">
+        {fmtBRL0(l.valor)}
+        {l.alvo!=null?<> · alvo {pctBR(l.alvo)}{l.banda!=null&&<> ± {l.banda} p.p.</>} · {Math.abs(l.falta)<1?"no alvo"
+          :l.falta>0?<>faltam {fmtBRL0(l.falta)}</>:<>{fmtBRL0(-l.falta)} acima</>}</>:" · sem ALOC"}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A política contra a carteira de hoje (E3-H3): por classe, dentro da cripto e
+ * por modo. Sem política, mostra os pesos de hoje e manda cadastrar.
+ */
+function CardAlocacao({al,pt,onIr}){
+  const partes=[["Reserva",al.reserva],...al.fora.map(x=>[x.nome,x.valor])].filter(([,v])=>v>0.005);
+  const col=(titulo,sub,linhas,cor)=>(
+    <div className="min-w-0">
+      <Rotulo>{titulo}</Rotulo>
+      <div className="mt-0.5 text-meta text-gf-text-muted tabular-nums">{sub}</div>
+      <div className="mt-1">
+        {linhas.length?linhas.map(l=><LinhaAloc key={l.chave} l={l} cor={cor}/>)
+          :<p className="my-2 text-small text-gf-text-muted">Nada nesta base.</p>}
+      </div>
+    </div>
+  );
+  return(
+    <div className={cn(CARTAO_E2,"mt-3.5")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-strong font-bold">Alocação · atual × alvo × banda</span>
+        {!al.temPolitica?<Selo>sem ALOC cadastrada</Selo>
+          :al.foraDaBanda.length?<Selo tom="warn">{al.foraDaBanda.length} fora da banda</Selo>
+          :<Selo tom="ok">tudo dentro da banda</Selo>}
+      </div>
+      <div className="mt-1 text-small text-gf-text-dim tabular-nums">
+        Base {fmtBRL0(al.base)} = patrimônio {fmtBRL0(pt.total)}
+        {partes.map(([n,v])=><span key={n}> − {n} {fmtBRL0(v)}</span>)}
+        {al.fora.length>0&&<span className="text-gf-text-muted"> (fora da alocação)</span>}
+      </div>
+      <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-3">
+        {col("Por classe","% da base",al.classes)}
+        {col("Dentro da cripto",`% de ${fmtBRL0(al.baseCripto)} · embrulhado e stake contam no ativo de base`,al.ativos,CLASSES_PATRIMONIO.CRIPTO.cor)}
+        {col("Modo","% da cripto das carteiras · o resto é spot",[al.modo],CLASSES_PATRIMONIO.CRIPTO.cor)}
+      </div>
+      {(!al.temPolitica||Object.keys(al.prioridade).length>0||Object.keys(al.piso).length>0)&&(
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-gf-border-soft pt-2.5 text-meta text-gf-text-dim tabular-nums">
+          {Object.entries(al.prioridade).map(([k,v])=><span key={k}>PRIORIDADE {k} <b className="text-gf-text">{pctBR(v)}</b></span>)}
+          {Object.entries(al.piso).map(([k,v])=><span key={k}>PISO {k} <b className="text-gf-text">{pctBR(v)}</b> em zona de compra</span>)}
+          <button onClick={()=>onIr("planoCad")} className="gf-btn inline-flex items-center gap-0.5 text-small text-gf-teal-600">
+            {al.temPolitica?"Política":"Cadastrar a política"}<ChevronRight className="size-3.5"/>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Investimentos (E3-H2): o hub do patrimônio. Estrutura do mockup v3 aprovado:
  * KPIs no topo, cada um levando à sua seção, e seções numeradas que usam o
  * resultado da anterior. Tom de dashboard técnico. Mercado (H5) e o aporte
  * (H4) entram como seções novas; os alertas (H8) ficam em Cadastros.
  */
-function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile}){
+function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile,alocacao:al}){
   const st=status||{};
   const posicoes=cr.carteiras.filter(c=>c.ativa).flatMap(c=>c.avaliadas);
   const v1=variacaoCripto(posicoes,precos,1),v7=variacaoCripto(posicoes,precos,7),v30=variacaoCripto(posicoes,precos,30);
@@ -4074,6 +4416,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
   const top=ativos[0];
   const teveResgate=r.mov.resgatado>0.005;
   const ir=id=>document.getElementById(id)?.scrollIntoView({behavior:"smooth",block:"start"});
+  const alCripto=al.classes.find(l=>l.chave==="CRIPTO");
   const quando=v=>v?tempoRelativo(v):"nunca";
 
   const kpis=[
@@ -4081,8 +4424,12 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
       d:vKpi?<>cripto {vKpi.dias}d <Delta v={vKpi.delta}/> (<DeltaPct v={vKpi.pct}/>)</>:"variação: a série começa no primeiro sync"},
     {id:"inv-2",n:2,k:princ?princ.nome:"Reserva",v:princ?pctBR(princ.pct):"sem meta",
       d:princ?`${fmtBRL0(princ.total)} de ${fmtBRL0(princ.meta)}`:"cadastre a META da caixa"},
-    {id:"inv-2",n:2,k:"Concentração",v:`${pctBR(pctCripto)} cripto`,
-      d:top?`maior ativo: ${top.simbolo} ${pctBR(top.peso)} da cripto`:"sem cripto"},
+    al.temPolitica&&alCripto?.alvo!=null
+      ?{id:"inv-2b",n:2,k:"Alocação",v:`${pctBR(alCripto.pct)} cripto`,
+        d:<>alvo {pctBR(alCripto.alvo)}{alCripto.banda!=null&&` ± ${alCripto.banda}`} · {al.foraDaBanda.length
+          ?<span className="text-gf-amber-600">{al.foraDaBanda.length} fora da banda</span>:"dentro da banda"}</>}
+      :{id:"inv-2",n:2,k:"Concentração",v:`${pctBR(pctCripto)} cripto`,
+        d:top?`maior ativo: ${top.simbolo} ${pctBR(top.peso)} da cripto`:"sem cripto"},
     {id:"inv-3",n:3,k:"Posições",v:`${pt.caixas.length} ${pt.caixas.length===1?"caixa":"caixas"}`,
       d:`${ativos.length} ${ativos.length===1?"ativo":"ativos"} cripto · ${ativas} ${ativas===1?"carteira":"carteiras"}`},
   ];
@@ -4168,7 +4515,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
         </div>
       </Capitulo>
 
-      <Capitulo id="inv-2" n={2} titulo="Risco" sub="liquidez de emergência, concentração e leitura das carteiras">
+      <Capitulo id="inv-2" n={2} titulo="Risco" sub="liquidez de emergência, concentração, alocação contra a política e leitura das carteiras">
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
           <div className={cn(CARTAO_E2,"flex flex-col")}>
             <div className="flex items-center justify-between gap-2">
@@ -4196,16 +4543,17 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
           <div className={cn(CARTAO_E2,"flex flex-col")}>
             <div className="flex items-center justify-between gap-2">
               <span className="text-strong font-bold">Concentração</span>
-              <Selo>sem ALOC cadastrada</Selo>
+              {alCripto?.alvo!=null?<Selo tom={TOM_ESTADO[alCripto.estado]}>{ROTULO_ESTADO[alCripto.estado]}</Selo>:<Selo>sem ALOC cadastrada</Selo>}
             </div>
             <div className="mt-1 text-title font-bold tabular-nums">{pctBR(pctCripto)} <span className="text-lead font-semibold text-gf-text-dim">cripto</span></div>
             <KV itens={[
               top&&["Maior ativo",`${top.simbolo} ${pctBR(top.peso)} da cripto`],
               ativos.length>1&&["3 maiores",`${pctBR(ativos.slice(0,3).reduce((s,a)=>s+a.peso,0))} da cripto`],
               ["Estresse: cripto −50%",<span key="e" className="text-gf-red-600">{fmtBRL0(-cripto/2)} ({pctBR(pt.total>0?-cripto/2/pt.total*100:0)})</span>],
+              alCripto?.alvo!=null&&["Cripto na base da alocação",`${pctBR(alCripto.pct)} · alvo ${pctBR(alCripto.alvo)}`],
             ]}/>
             <div className="flex-1"/>
-            <p className="mt-3 mb-0 text-meta text-gf-text-muted">A banda (alvo ± tolerância por classe) entra com a política de alocação, em Cadastros › Plano.</p>
+            <p className="mt-3 mb-0 text-meta text-gf-text-muted">{pctBR(pctCripto)} é sobre o patrimônio inteiro. A alocação, abaixo, é sobre a base sem a Reserva e as caixas fora.</p>
           </div>
 
           <div className={cn(CARTAO_E2,"flex flex-col")}>
@@ -4223,6 +4571,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
             </button>
           </div>
         </div>
+        <div id="inv-2b" className="scroll-mt-16"><CardAlocacao al={al} pt={pt} onIr={onIr}/></div>
       </Capitulo>
 
       <Capitulo id="inv-3" n={3} titulo="Posições" sub="por caixa e por ativo">
@@ -5243,7 +5592,7 @@ export default function App(){
   const syncCarteiras=useCallback(lista=>{
     clearTimeout(carteirasTimer.current);
     carteirasTimer.current=setTimeout(()=>{
-      gravarSimples("CRIPTO_CARTEIRAS!A2:E","CRIPTO_CARTEIRAS!A2",
+      gravarSimples("CRIPTO_CARTEIRAS!A2:F","CRIPTO_CARTEIRAS!A2",
         lista.filter(c=>c.endereco).map(carteiraToRow),"carteiras");
     },1200);
   },[gravarSimples]);
@@ -5419,7 +5768,7 @@ export default function App(){
         lerAba("OF_INVESTIMENTOS!A2:O",rows=>{ofInv=rows.filter(r=>r[0]).map(rowToInvest);}),
         lerAba("OF_INVEST_HIST!A2:G",  rows=>{ofInvH=rows.filter(r=>r[1]).map(rowToInvestHist);}),
         lerAba("OF_INVEST_MOV!A2:I",   rows=>{ofInvM=rows.filter(r=>r[0]).map(rowToInvestMov);}),
-        lerAba("CRIPTO_CARTEIRAS!A2:E",rows=>{listaCarteiras=rows.filter(r=>String(r[0]||"").trim()).map(rowToCarteira);}),
+        lerAba("CRIPTO_CARTEIRAS!A2:F",rows=>{listaCarteiras=rows.filter(r=>String(r[0]||"").trim()).map(rowToCarteira);}),
         lerAba("CR_POSICOES!A2:L",     rows=>{crPos=rows.filter(r=>r[0]).map(rowToCrPosicao);}),
         lerAba("CR_PRECOS!A2:H",       rows=>{crPr=rows.filter(r=>r[0]).map(rowToCrPreco);}),
         lerAba("CR_HIST!A2:H",         rows=>{crH=rows.filter(r=>r[0]).map(rowToCrHist);}),
@@ -5923,7 +6272,9 @@ export default function App(){
   // O patrimônio inteiro (E3-H2): CDBs por caixa + carteiras + o lançado à mão.
   const crInfo=carteirasCripto(carteiras,crPosicoes,ajustes);
   const patrimonio=patrimonioDe(reserva,crInfo,patManual,metasVigentes(metas,mesRef).metas);
+  const alocacao=alocacaoDe(patrimonio,crInfo,ajustes,metasVigentes(metas,mesRef));
   const ignorarToken=(chave,val)=>setAjuste("TOKEN",chave,{ignorada:val});
+  const modoToken=(chave,modo)=>setAjuste("TOKEN",chave,{classificacao:modo});
   const hBanco=horasDesde(pluggyEm);
   const pendencias=pendenciasDoMes({
     erroSync,faturasPendentes,divergentes:divergentesBanco,
@@ -6256,7 +6607,7 @@ export default function App(){
         {tela==="invest"&&(
           <TelaInvest patrimonio={patrimonio} cr={crInfo} precos={crPrecos} hist={crHist} carteiras={carteiras}
             ajustes={ajustes} reserva={reserva} manual={patManual} onManual={salvarPatManual}
-            status={ofStatus} onIr={irParaAlvo} isMobile={isMobile}/>
+            status={ofStatus} onIr={irParaAlvo} isMobile={isMobile} alocacao={alocacao}/>
         )}
 
         {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}
@@ -6272,7 +6623,8 @@ export default function App(){
             pessoas={pessoas} onPessoas={salvarPessoas}
             usoDoDict={usoDoDict} isMobile={isMobile}
             cobertura={cobertura} mesRef={mesRef} onCategorizar={categorizar}
-            metas={metas} onMetas={salvarMetas} onConfirmar={setConfirmar}/>
+            metas={metas} onMetas={salvarMetas} onConfirmar={setConfirmar}
+            nomesCaixas={patrimonio.caixas.map(c=>c.nome).filter(n=>n!==SEM_CAIXA)}/>
         )}
         {tela==="cad"&&cadVista==="caixas"&&(
           <CadCaixas invest={ofInvest} ajustes={ajustes} metasVig={metasVigentes(metas,mesRef).metas}
@@ -6281,7 +6633,7 @@ export default function App(){
         {tela==="cad"&&cadVista==="carteiras"&&(
           <CadCarteiras carteiras={carteiras} posicoes={crPosicoes} ajustes={ajustes} status={ofStatus}
             nomesCaixas={caixasDe(ofInvest,ajustes,{}).caixas.map(c=>c.nome)}
-            onCarteiras={salvarCarteiras} onIgnorar={ignorarToken}
+            onCarteiras={salvarCarteiras} onIgnorar={ignorarToken} onModoToken={modoToken}
             onPedirSync={pedirSync} pedindoSync={pedindoSync} onConfirmar={setConfirmar} isMobile={isMobile}/>
         )}
         {tela==="cad"&&cadVista==="cartoes"&&(

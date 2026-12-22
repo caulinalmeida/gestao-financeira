@@ -815,7 +815,7 @@ console.log('\n=== 13. Cripto: posições, dia e contrato ===');
   eq('notação JS preserva casas', S._crTxtNum(2.09e-8), '2.09e-8');
 
   // Contrato com o app: as colunas que o app lê por posição.
-  eqArr('COLS_CR_CARTEIRAS', S.COLS_CR_CARTEIRAS, ['endereco', 'rede', 'caixa', 'rotulo', 'ativa']);
+  eqArr('COLS_CR_CARTEIRAS', S.COLS_CR_CARTEIRAS, ['endereco', 'rede', 'caixa', 'rotulo', 'ativa', 'modo']);
   ok('posição tem todas as colunas de CR_POSICOES menos lido_em/atualizado_em',
      S.COLS_CR_POSICOES.filter(c => c !== 'lido_em' && c !== 'atualizado_em').every(c => c in sol[0]));
   const mRow = appSrc.match(/function rowToCrPosicao\(row\)\{([\s\S]*?)\n\}/);
