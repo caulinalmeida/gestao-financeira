@@ -562,6 +562,9 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
   `update_id` guardado para o reenvio não contar duas vezes. O Web App responde POST com 302; se o `estadoTelegram()`
   mostrar erro de entrega, `TG_MODO = POLL` passa a ler por `getUpdates` no poller de 5 min (e `configurarTelegram()`
   desliga o webhook). Mudou o `Telegram.gs`: `clasp update-deployment`, como no webhook do Pluggy.
+  **Medido em 22/12/2026:** o `getWebhookInfo` registra `302 Found` e mantém updates pendentes (o Telegram reenvia),
+  mas o `doPost` roda na primeira entrega: o toque e a resposta chegaram na hora e o reenvio caiu no `update_id`. Ficou
+  no webhook; só vale ir para POLL se um toque passar a demorar.
 - No bot, `/pendentes` lista as compras sem dono.
 
 ### Como o sync funciona
