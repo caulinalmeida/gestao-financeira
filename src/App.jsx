@@ -441,6 +441,7 @@ const TIPOS_META={
   PRIORIDADE:{rotulo:"Prioridade no aporte (%)",chaves:null}, // chave: a de uma META
   PISO:{rotulo:"Piso em zona de compra (%)",chaves:["CRIPTO"]},
   FORA:{rotulo:"Caixa fora da alocação (1 fora, 0 dentro)",chaves:null}, // chave: nome da caixa
+  INCLINACAO:{rotulo:"Inclinação pela zona (p.p.)",chaves:["CRIPTO"]},     // E3-H5
 };
 /**
  * A soma de cada nível da alocação que tem alguma chave: as classes e o que
@@ -455,7 +456,7 @@ function somasAloc(aloc){
   return out;
 }
 /** Os tipos da política: percentuais, e não reais. */
-const TIPOS_POLITICA=["ALOC","BANDA","PRIORIDADE","PISO","FORA"];
+const TIPOS_POLITICA=["ALOC","BANDA","PRIORIDADE","PISO","FORA","INCLINACAO"];
 const TIPOS_PCT=["REGRA","ALOC","PRIORIDADE","PISO"];
 
 // As classes que a alocação divide (a Reserva fica fora: ela tem META e PRIORIDADE).
@@ -525,7 +526,7 @@ function metasVigentes(metas,mesRef){
     const atual=escolhida[k];
     if(!atual||(m.mesInicio||"")>=(atual.mesInicio||"")) escolhida[k]=m;
   });
-  const out={regra:{},tetos:{},aporte:null,metas:{},aloc:{},banda:{},prioridade:{},piso:{},fora:[]};
+  const out={regra:{},tetos:{},aporte:null,metas:{},aloc:{},banda:{},prioridade:{},piso:{},fora:[],inclinacao:{}};
   Object.values(escolhida).forEach(m=>{
     const K=m.chave.toUpperCase();
     if(m.tipo==="REGRA") out.regra[m.chave]=m.valor;
@@ -537,6 +538,7 @@ function metasVigentes(metas,mesRef){
     else if(m.tipo==="PRIORIDADE") out.prioridade[K]=m.valor;
     else if(m.tipo==="PISO") out.piso[K]=m.valor;
     else if(m.tipo==="FORA"&&m.valor>0) out.fora.push(m.chave);
+    else if(m.tipo==="INCLINACAO") out.inclinacao[K]=m.valor;
   });
   return out;
 }
@@ -989,7 +991,7 @@ function marcaDoSync(status){
   const s=status||{};
   const u=String(s.ultimo_sync||"").trim();
   if(!u) return "";
-  return u+"|"+String(s.invest_sync||"").trim()+"|"+String(s.cripto_sync||"").trim();
+  return u+"|"+String(s.invest_sync||"").trim()+"|"+String(s.cripto_sync||"").trim()+"|"+String(s.mercado_sync||"").trim();
 }
 
 /** A caixa de um CDB, ou "" se o usuário ainda não disse. */
@@ -1435,7 +1437,60 @@ function alocacaoDe(pt,cr,ajustes,vig){
   return{base,reserva,fora,classes,ativos,modo,baseCripto,
     temPolitica:Object.keys(aloc).length>0,
     foraDaBanda:linhas.filter(l=>l.estado==="acima"||l.estado==="abaixo"),
-    prioridade:v.prioridade||{},piso:v.piso||{}};
+    prioridade:v.prioridade||{},piso:v.piso||{},inclinacao:v.inclinacao||{}};
+}
+
+// ── Mercado (E3-H5) ──────────────────────────────────────────────────────────
+// MERCADO: ativo | data | preco_usd | ind1 | valor1 | p1 | ind2 | valor2 | p2 |
+//   condicao | desde | n | mediana | pior | positivos | base_mediana |
+//   base_positivos | atualizado_em. Escrita pelo Apps Script (Mercado.gs), toda
+//   em texto de notação JS. A zona é o percentil p1 na série do próprio ativo.
+const NOME_IND={MVRV:"MVRV",MM200S:"preço / MM 200 sem",MM200D:"preço / MM 200 d",TOPO:"preço / topo"};
+function rowToMercado(row){
+  const num=v=>{const t=String(v??"").trim();if(!t) return null;const n=/,/.test(t)?parseBRL(t):Number(t);return isFinite(n)?n:null;};
+  return{ativo:String(row[0]||"").trim().toUpperCase(),data:String(row[1]||"").slice(0,10),precoUsd:num(row[2]),
+    ind1:row[3]||"",valor1:num(row[4]),p1:num(row[5]),ind2:row[6]||"",valor2:num(row[7]),p2:num(row[8]),
+    condicao:row[9]||"",desde:String(row[10]||"").slice(0,4),n:num(row[11]),mediana:num(row[12]),pior:num(row[13]),
+    positivos:num(row[14]),baseMediana:num(row[15]),basePositivos:num(row[16])};
+}
+// Os degraus das zonas, em percentil. A zona de compra do PISO é ≤ ZONA_COMPRA_P.
+const ZONAS_P=[[10,"zona de compra","ok"],[35,"barata","ok"],[65,"neutra","info"],[90,"cara","warn"]];
+/** O rótulo e o tom de um percentil. ≥ p90 é "aquecida": mede risco, não queda. */
+function zonaDe(p){
+  if(p==null) return{rotulo:"sem zona",tom:"info"};
+  if(p>=90) return{rotulo:"aquecida",tom:"bad"};
+  for(const[lim,rotulo,tom] of ZONAS_P) if(p<=lim) return{rotulo,tom};
+  return{rotulo:"cara",tom:"warn"};
+}
+/** As leituras por ativo: {BTC:{p, ...}}. Sem p1 o ativo fica fora. */
+function zonasDeMercado(mercado){
+  const out={};
+  (mercado||[]).forEach(m=>{if(m.ativo&&m.p1!=null) out[m.ativo]={...m,p:m.p1};});
+  return out;
+}
+/**
+ * Quantos p.p. a zona soma ao alvo, para uma inclinação I: +I até p10, +I/2 até
+ * p35, 0 até p65, −I/2 até p90 e −I acima. Sem zona, nada.
+ */
+function inclinacaoDe(p,I){
+  if(p==null||!(I>0)) return 0;
+  return p<=10?I:p<=35?I/2:p<=65?0:p<90?-I/2:-I;
+}
+/**
+ * Os alvos com a inclinação: cada chave de `d` soma os seus p.p. (sem passar de
+ * 0 a 100) e as outras linhas com alvo absorvem a diferença na proporção do
+ * alvo, para o total continuar o mesmo.
+ */
+function inclinarAlvos(linhas,d){
+  const com=(linhas||[]).filter(l=>l.alvo!=null);
+  const total=com.reduce((s,l)=>s+l.alvo,0);
+  const novo={};let mexido=0;
+  com.forEach(l=>{if(d[l.chave]){novo[l.chave]=Math.min(100,Math.max(0,l.alvo+d[l.chave]));mexido+=novo[l.chave];}});
+  const resto=com.filter(l=>novo[l.chave]==null);
+  const somaResto=resto.reduce((s,l)=>s+l.alvo,0);
+  const alvoResto=Math.max(0,total-mexido);
+  resto.forEach(l=>{novo[l.chave]=somaResto>0?l.alvo*alvoResto/somaResto:0;});
+  return(linhas||[]).map(l=>l.alvo==null?l:{...l,alvoBase:l.alvo,alvo:novo[l.chave]});
 }
 
 // ── Onde coloco este aporte (E3-H4) ──────────────────────────────────────────
@@ -1494,12 +1549,18 @@ function sugerirAporte(valor,al,pt,zonas){
       porque:cx.falta>0?`PRIORIDADE ${pctBR(pct)} enquanto abaixo da META · faltam ${fmtBRL0(cx.falta)}`
         :"META batida: PRIORIDADE inativa"});
   });
-  // 2. Classes pelo rebalanceamento
-  const cls=al.classes||[];
+  // 2. Classes pelo rebalanceamento, com o alvo inclinado pela zona (E3-H5)
+  const zRef=zonas?.[ATIVO_REFERENCIA]?.p;
+  const dCls={};
+  Object.entries(al.inclinacao||{}).forEach(([k,I])=>{
+    if(!(I>0)) return;
+    if(zRef==null){notas.push(`INCLINAÇÃO ${k} ± ${I} p.p.: inativa, sem leitura de mercado do ${ATIVO_REFERENCIA}.`);return;}
+    dCls[k]=inclinacaoDe(zRef,I);
+  });
+  const cls=Object.keys(dCls).length?inclinarAlvos(al.classes,dCls):(al.classes||[]);
   const r=repartirPorAlvo(cls,al.base,resto);
   const partes={...r.partes};
   // 3. Piso em zona de compra
-  const zRef=zonas?.[ATIVO_REFERENCIA]?.p;
   let peloPiso=null;
   Object.entries(al.piso||{}).forEach(([k,pct])=>{
     if(!(pct>0)||partes[k]==null) return;
@@ -1517,19 +1578,28 @@ function sugerirAporte(valor,al,pt,zonas){
   cls.filter(l=>l.alvo!=null).forEach(l=>{
     const val=partes[l.chave]||0;
     const depois=al.base+resto>0?(l.valor+val)/(al.base+resto)*100:0;
-    let porque=`ALOC ${pctBR(l.alvo)} · atual ${pctBR(l.pct)}`;
+    let porque=l.alvoBase!=null&&Math.abs(l.alvo-l.alvoBase)>0.05
+      ?`ALOC ${pctBR(l.alvoBase)} → ${pctBR(l.alvo)} pela zona (${ATIVO_REFERENCIA} p${Math.round(zRef)}) · atual ${pctBR(l.pct)}`
+      :`ALOC ${pctBR(l.alvo)} · atual ${pctBR(l.pct)}`;
     if(peloPiso?.classe===l.chave) porque+=` · pelo PISO ${pctBR(peloPiso.pct)} (${ATIVO_REFERENCIA} p${Math.round(peloPiso.p)}, zona de compra)`;
     else if(val<0.5) porque+=l.alvo===0?"":" · acima do alvo: o aporte não compra";
     else porque+=` · ${pctBR(depois)} depois do aporte`;
     const d={tipo:"classe",chave:l.chave,nome:l.nome,valor:val,cor:l.cor,porque,filhos:[]};
     if(l.chave==="CRIPTO"&&val>0.005){
-      const ra=repartirPorAlvo(al.ativos,al.baseCripto,val);
-      const temAlvo=(al.ativos||[]).some(a=>a.alvo!=null);
+      // Cada ativo com zona inclina metade, pela zona dele.
+      const Ic=al.inclinacao?.CRIPTO;
+      const dAt={};
+      if(Ic>0) (al.ativos||[]).forEach(a=>{const z=zonas?.[a.nome]?.p;if(z!=null) dAt[a.chave]=inclinacaoDe(z,Ic)/2;});
+      const ativos=Object.values(dAt).some(x=>x)?inclinarAlvos(al.ativos,dAt):(al.ativos||[]);
+      const ra=repartirPorAlvo(ativos,al.baseCripto,val);
+      const temAlvo=ativos.some(a=>a.alvo!=null);
       if(temAlvo){
-        (al.ativos||[]).filter(a=>a.alvo!=null).forEach(a=>{
+        ativos.filter(a=>a.alvo!=null).forEach(a=>{
           const va=ra.partes[a.chave]||0;
+          const z=zonas?.[a.nome];
+          const alvoTxt=a.alvoBase!=null&&Math.abs(a.alvo-a.alvoBase)>0.05?`${pctBR(a.alvoBase)} → ${pctBR(a.alvo)}`:pctBR(a.alvo);
           d.filhos.push({chave:a.chave,nome:a.nome,valor:va,
-            porque:`alvo ${pctBR(a.alvo)} da cripto · atual ${pctBR(a.pct)}${va<0.5?" · acima do alvo":""}`});
+            porque:`alvo ${alvoTxt} da cripto · atual ${pctBR(a.pct)}${z?` · ${zonaDe(z.p).rotulo} (p${Math.round(z.p)})`:""}${va<0.5?" · acima do alvo":""}`});
         });
       }else notas.push("Cripto sem ALOC por ativo: o valor fica na classe.");
       if(al.modo?.alvo!=null){
@@ -1541,7 +1611,47 @@ function sugerirAporte(valor,al,pt,zonas){
   });
   if(r.sobra>0.005) destinos.push({tipo:"sobra",chave:"SOBRA",nome:"Sem destino",valor:r.sobra,cor:CLASSES_PATRIMONIO.OUTRO.cor,
     porque:cls.some(l=>l.alvo!=null)?"as classes com alvo somam 0%":"sem ALOC por classe: cadastre a política"});
-  return{valor:v,destinos,notas,peloPiso};
+  return{valor:v,destinos,notas,peloPiso,zRef};
+}
+
+/**
+ * O que fazer hoje com cada ativo (E3-H5), da política e da zona:
+ *   realizar   zona aquecida (≥ p90) E peso acima da banda: swap parcial para
+ *              stablecoin, até voltar ao teto da banda. Uma das duas não basta;
+ *   comprar    o aporte sugerido leva dinheiro para ele;
+ *   segurar    o resto. Acima da banda na zona barata (≤ p35) também é segurar:
+ *              o aporte corrige devagar, sem vender no fundo.
+ */
+function acoesDoDia(al,sug,zonas){
+  const comprado={};
+  (sug?.destinos||[]).forEach(d=>(d.filhos||[]).forEach(f=>{comprado[f.chave]=f.valor;}));
+  const cripto=(sug?.destinos||[]).find(d=>d.chave==="CRIPTO");
+  return(al?.ativos||[]).map(l=>{
+    const z=zonas?.[l.nome];
+    const zona=zonaDe(z?.p);
+    const peso=`peso ${pctBR(l.pct)} da cripto${l.alvo!=null?` · alvo ${pctBR(l.alvo)}${l.banda!=null?` ± ${l.banda}`:""}`:""}`;
+    const zTxt=z?`${zona.rotulo} (p${Math.round(z.p)})`:"sem zona";
+    const acima=l.estado==="acima";
+    if(z&&z.p>=90&&acima){
+      const teto=(l.alvo+l.banda)/100*l.base;
+      return{chave:l.chave,nome:l.nome,acao:"realizar",tom:"bad",valor:Math.max(0,l.valor-teto),
+        porque:`swap parcial para stablecoin até o teto da banda · ${zTxt} · ${peso}`};
+    }
+    const c=comprado[l.chave]||0;
+    if(c>=0.5) return{chave:l.chave,nome:l.nome,acao:"comprar pelo aporte",tom:"ok",valor:c,porque:`${zTxt} · ${peso}`};
+    if(acima&&z&&z.p<=ZONA_COMPRA_P)
+      return{chave:l.chave,nome:l.nome,acao:"segurar",tom:"info",valor:0,porque:`acima da banda, mas ${zTxt}: não realizar no fundo · ${peso}`};
+    return{chave:l.chave,nome:l.nome,acao:"segurar",tom:"info",valor:0,
+      porque:`${zTxt} · ${peso}${!cripto||cripto.valor<0.5?" · o aporte não vai para a cripto":""}`};
+  });
+}
+
+/** O mês pela zona do ativo de referência: mais renda variável, neutro ou mais renda fixa. */
+function viesDoMes(zonas){
+  const p=zonas?.[ATIVO_REFERENCIA]?.p;
+  if(p==null) return null;
+  return p<=ZONA_COMPRA_P?{rotulo:"mês de mais renda variável",tom:"ok",p}
+    :p>=65?{rotulo:"mês de mais renda fixa",tom:"warn",p}:{rotulo:"mês neutro",tom:"info",p};
 }
 
 /**
@@ -2711,7 +2821,7 @@ function CategoriaSelect({value,onChange,vazio,style}){
  * que falta — cada pendência se resolve ali mesmo, sem ir ao dicionário.
  */
 /** Como mostrar o valor de um item do plano: regra em %, o resto em reais. */
-const fmtMeta=(tipo,v)=>v==null?"—":TIPOS_PCT.includes(tipo)?`${v}%`:tipo==="BANDA"?`± ${v} p.p.`
+const fmtMeta=(tipo,v)=>v==null?"—":TIPOS_PCT.includes(tipo)?`${v}%`:tipo==="BANDA"||tipo==="INCLINACAO"?`± ${v} p.p.`
   :tipo==="FORA"?(v>0?"fora":"dentro"):fmtBRL0(v);
 const NOME_CHAVE={NEC:"Necessidades",DES:"Desejos",INV:"Investimento",MENSAL:"Aporte mensal",RESERVA:"Reserva",
   RF:"Renda fixa",CRIPTO:"Cripto",BOLSA:"Bolsa",OUTRO:"Outros","CRIPTO/OUTRAS":"Outras (sem alvo próprio)",
@@ -2891,6 +3001,7 @@ function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar,nomesCaixas}){
       {grupo("Prioridade no aporte","% do aporte que vai para a caixa enquanto ela estiver abaixo da META. Batida a meta, o % volta para a alocação.",
         "PRIORIDADE",chavesMeta)}
       {grupo("Piso em zona de compra","% mínimo do aporte (depois da prioridade) para a classe enquanto o BTC estiver em zona de compra (≤p35), mesmo acima do alvo. A zona chega com as leituras de mercado.","PISO",["CRIPTO"])}
+      {grupo("Inclinação pela zona","p.p. somados ao alvo da cripto pela zona do BTC: +I até p10, +I/2 até p35, 0 até p65, −I/2 até p90, −I acima. Cada ativo com zona inclina metade, pela zona dele. Só mexe no aporte sugerido; a banda segue o alvo cadastrado.","INCLINACAO",["CRIPTO"])}
       {grupo("Caixas fora da alocação","Caixa com dono ou função própria: aparece no patrimônio, mas não entra na base da alocação.",
         "FORA",chavesDe("FORA"),{novo:"Tirar uma caixa da alocação"})}
 
@@ -2939,7 +3050,7 @@ function CadPlano({metas,onMetas,mesRef,isMobile,onConfirmar,nomesCaixas}){
                 </select>
               </CampoEditor>
             ):(
-              <CampoEditor rot={TIPOS_PCT.includes(modal.tipo)?"Valor (%)":modal.tipo==="BANDA"?"Tolerância (p.p.)":"Valor (R$)"}>
+              <CampoEditor rot={TIPOS_PCT.includes(modal.tipo)?"Valor (%)":modal.tipo==="BANDA"?"Tolerância (p.p.)":modal.tipo==="INCLINACAO"?"Inclinação (p.p.)":"Valor (R$)"}>
                 <input value={form.valor} inputMode="decimal" onChange={e=>setForm(f=>({...f,valor:e.target.value}))}
                   style={isMobile?inpM:inp}/>
               </CampoEditor>
@@ -4520,15 +4631,103 @@ function CardAlocacao({al,pt,onIr}){
   );
 }
 
+const fmtRet=v=>v==null?"—":(v>=0?"+":"−")+Math.round(Math.abs(v*100)).toLocaleString("pt-BR")+"%";
+const fmtInd=v=>v==null?"—":v.toLocaleString("pt-BR",{maximumFractionDigits:v<10?3:1});
+
+/** A régua de 0 a 100 do percentil: barata à esquerda, aquecida à direita. */
+function TermoZona({p}){
+  return(
+    <div className="mt-3" aria-hidden="true">
+      <div className="relative h-2 overflow-hidden rounded-full bg-gf-surface-alt">
+        <span className="absolute inset-y-0 left-0 bg-gf-green-50" style={{width:ZONA_COMPRA_P+"%"}}/>
+        <span className="absolute inset-y-0 bg-gf-amber-50" style={{left:"65%",width:"25%"}}/>
+        <span className="absolute inset-y-0 right-0 bg-gf-red-50" style={{width:"10%"}}/>
+      </div>
+      <div className="relative -mt-2.5 h-3">
+        <span className="absolute top-0 h-3 w-1 rounded bg-gf-text" style={{left:`calc(${Math.min(100,Math.max(0,p))}% - 2px)`}}/>
+      </div>
+      <div className="mt-0.5 flex justify-between text-micro text-gf-text-muted tabular-nums">
+        <span>compra ≤p10</span><span>p35</span><span>p65</span><span>aquecida ≥p90</span>
+      </div>
+    </div>
+  );
+}
+
+/** Um ativo na seção Mercado: zona, as duas leituras e a estatística dos episódios. */
+function CardMercado({m}){
+  const z=zonaDe(m.p1);
+  return(
+    <div className={cn(CARTAO_E2,"flex flex-col")}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-strong font-bold">{m.ativo}</span>
+        <Selo tom={z.tom}>p{Math.round(m.p1)} · {z.rotulo}</Selo>
+      </div>
+      <div className="mt-0.5 text-meta text-gf-text-muted tabular-nums">
+        US$ {m.precoUsd!=null?m.precoUsd.toLocaleString("pt-BR",{maximumFractionDigits:m.precoUsd<10?4:0}):"—"} · dado de {dataCurta(m.data)}
+      </div>
+      <KV itens={[
+        [NOME_IND[m.ind1]||m.ind1,<>{fmtInd(m.valor1)} <span className="font-normal text-gf-text-dim">p{Math.round(m.p1)}</span></>],
+        m.ind2&&[NOME_IND[m.ind2]||m.ind2,<>{fmtInd(m.valor2)} <span className="font-normal text-gf-text-dim">{m.p2!=null?`p${m.p2<1?m.p2.toLocaleString("pt-BR",{maximumFractionDigits:1}):Math.round(m.p2)}`:""}</span></>],
+      ]}/>
+      <TermoZona p={m.p1}/>
+      <div className="flex-1"/>
+      <div className="mt-3 text-micro font-bold tracking-[0.07em] text-gf-text-muted uppercase">
+        Retorno 365d após dias com {m.condicao} (desde {m.desde})
+      </div>
+      <div className="mt-1 grid grid-cols-4 gap-2 text-center tabular-nums">
+        {[["dias",m.n!=null?Math.round(m.n).toLocaleString("pt-BR"):"—"],["mediana",fmtRet(m.mediana)],["pior",fmtRet(m.pior)],
+          ["positivos",m.positivos!=null?Math.round(m.positivos)+"%":"—"]].map(([k,v])=>(
+          <div key={k} className="rounded-lg bg-gf-surface-alt px-1 py-1.5">
+            <div className="text-micro text-gf-text-muted">{k}</div>
+            <div className="text-body font-bold">{v}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-1.5 text-meta text-gf-text-dim tabular-nums">
+        dia qualquer: mediana {fmtRet(m.baseMediana)}, {m.basePositivos!=null?Math.round(m.basePositivos)+"%":"—"} positivos
+      </div>
+    </div>
+  );
+}
+
+/** O que fazer hoje com cada ativo cripto, com o APORTE MENSAL e a zona. */
+function CardAcoes({acoes,vies,semZona}){
+  return(
+    <div className={CARTAO_E2}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-strong font-bold">Ações · cripto</span>
+        {vies?<Selo tom={vies.tom}>{vies.rotulo} · {ATIVO_REFERENCIA} p{Math.round(vies.p)}</Selo>:<Selo>sem leitura de mercado</Selo>}
+      </div>
+      <div className="mt-1">
+        {acoes.length?acoes.map(a=>(
+          <div key={a.chave} className="border-b border-gf-border-soft py-2 last:border-b-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <span className="min-w-12 text-strong font-semibold">{a.nome}</span>
+              <Selo tom={a.tom}>{a.acao}</Selo>
+              {a.valor>=0.5&&<span className="text-body font-bold tabular-nums">{a.acao==="realizar"?"até ":""}{fmtBRL0(a.valor)}</span>}
+            </div>
+            <div className="mt-0.5 text-meta text-gf-text-dim tabular-nums">{a.porque}</div>
+          </div>
+        )):<p className="my-2 text-small text-gf-text-muted">Sem cripto na base da alocação.</p>}
+      </div>
+      {semZona.length>0&&<p className="mt-2 mb-0 text-meta text-gf-text-muted">Sem zona (sem série longa nem métrica on-chain): {semZona.join(", ")}. Contam em Outras.</p>}
+      <div className="mt-3 border-t border-gf-border-soft pt-2.5">
+        <KV itens={[["Realizar (swap parcial para stablecoin)","zona ≥p90 e peso > alvo + banda"],
+          ["Não realizar",`zona ≤p${ZONA_COMPRA_P}, mesmo acima da banda`],["Rebalancear","só pelo aporte"]]}/>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Onde coloco este aporte (E3-H4): o valor (o APORTE MENSAL vigente, editável
  * para simular) dividido pela política, com o porquê de cada destino, e a
  * conferência do que de fato entrou no mês do app.
  */
-function CardAporte({al,pt,mov,periodo,aporte,onIr}){
+function CardAporte({al,pt,mov,periodo,aporte,onIr,zonas}){
   const [txt,setTxt]=useState("");
   const valor=txt.trim()?parseBRL(txt):(aporte?.valor||0);
-  const sug=sugerirAporte(valor,al,pt,null);
+  const sug=sugerirAporte(valor,al,pt,zonas);
   const conf=entrouNoAporte(sug,mov,pt,al);
   const pctDe=v=>sug.valor>0?v/sug.valor*100:0;
   const linha=(d,filho)=>(
@@ -4601,11 +4800,12 @@ function CardAporte({al,pt,mov,periodo,aporte,onIr}){
             {Object.entries(al.prioridade).filter(([,v])=>v>0).map(([k,v])=><span key={k}>PRIORIDADE {k} <b className="text-gf-text">{pctBR(v)}</b></span>)}
             {al.classes.filter(l=>l.alvo!=null).map(l=><span key={l.chave}>ALOC {l.chave} <b className="text-gf-text">{pctBR(l.alvo)}</b></span>)}
             {Object.entries(al.piso).filter(([,v])=>v>0).map(([k,v])=><span key={k}>PISO {k} <b className="text-gf-text">{pctBR(v)}</b></span>)}
+            {Object.entries(al.inclinacao||{}).filter(([,v])=>v>0).map(([k,v])=><span key={k}>INCLINAÇÃO {k} <b className="text-gf-text">± {v} p.p.</b></span>)}
             <button onClick={()=>onIr("planoCad")} className="gf-btn inline-flex items-center gap-0.5 text-gf-teal-600">
               Política<ChevronRight className="size-3.5"/>
             </button>
           </div>
-          <p className="mt-2 mb-0 text-meta text-gf-text-muted">Rebalanceia só pelo aporte: nada é vendido. A inclinação pela zona de mercado entra com as leituras de mercado.</p>
+          <p className="mt-2 mb-0 text-meta text-gf-text-muted">Rebalanceia só pelo aporte: nada é vendido. Realizar é decisão à parte, nas ações acima.</p>
         </div>
       </div>
     </div>
@@ -4618,7 +4818,7 @@ function CardAporte({al,pt,mov,periodo,aporte,onIr}){
  * resultado da anterior. Tom de dashboard técnico. Mercado (H5) e o aporte
  * (H4) entram como seções novas; os alertas (H8) ficam em Cadastros.
  */
-function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile,alocacao:al,aporte}){
+function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile,alocacao:al,aporte,mercado}){
   const st=status||{};
   const posicoes=cr.carteiras.filter(c=>c.ativa).flatMap(c=>c.avaliadas);
   const v1=variacaoCripto(posicoes,precos,1),v7=variacaoCripto(posicoes,precos,7),v30=variacaoCripto(posicoes,precos,30);
@@ -4636,7 +4836,13 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
   const teveResgate=r.mov.resgatado>0.005;
   const ir=id=>document.getElementById(id)?.scrollIntoView({behavior:"smooth",block:"start"});
   const alCripto=al.classes.find(l=>l.chave==="CRIPTO");
-  const sugKpi=sugerirAporte(aporte?.valor||0,al,pt,null);
+  const zonas=zonasDeMercado(mercado);
+  const vies=viesDoMes(zonas);
+  const sugKpi=sugerirAporte(aporte?.valor||0,al,pt,zonas);
+  const acoes=acoesDoDia(al,sugKpi,zonas);
+  const semZona=ativos.filter(a=>!zonas[baseDoAtivo(a.simbolo)]).map(a=>a.simbolo);
+  const mBtc=zonas[ATIVO_REFERENCIA];
+  const lidos=(mercado||[]).filter(m=>m.p1!=null);
   const kpiAp=sugKpi.destinos.filter(d=>d.valor>=0.5).sort((a,b)=>b.valor-a.valor)
     .map(d=>({n:d.tipo==="caixa"?d.nome:d.chave==="SOBRA"?"sem destino":d.nome,p:Math.round(d.valor/sugKpi.valor*100)}));
   const quando=v=>v?tempoRelativo(v):"nunca";
@@ -4646,13 +4852,15 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
       d:vKpi?<>cripto {vKpi.dias}d <Delta v={vKpi.delta}/> (<DeltaPct v={vKpi.pct}/>)</>:"variação: a série começa no primeiro sync"},
     {id:"inv-2",n:2,k:princ?princ.nome:"Reserva",v:princ?pctBR(princ.pct):"sem meta",
       d:princ?`${fmtBRL0(princ.total)} de ${fmtBRL0(princ.meta)}`:"cadastre a META da caixa"},
-    al.temPolitica&&alCripto?.alvo!=null
+    mBtc?{id:"inv-3",n:3,k:`Mercado · ${ATIVO_REFERENCIA}`,v:`${NOME_IND[mBtc.ind1]||mBtc.ind1} ${fmtInd(mBtc.valor1)}`,
+      d:[`p${Math.round(mBtc.p)} · ${zonaDe(mBtc.p).rotulo}`,...lidos.filter(m=>m.ativo!==ATIVO_REFERENCIA).map(m=>`${m.ativo} p${Math.round(m.p1)}`)].join(" · ")}
+    :al.temPolitica&&alCripto?.alvo!=null
       ?{id:"inv-2b",n:2,k:"Alocação",v:`${pctBR(alCripto.pct)} cripto`,
         d:<>alvo {pctBR(alCripto.alvo)}{alCripto.banda!=null&&` ± ${alCripto.banda}`} · {al.foraDaBanda.length
           ?<span className="text-gf-amber-600">{al.foraDaBanda.length} fora da banda</span>:"dentro da banda"}</>}
       :{id:"inv-2",n:2,k:"Concentração",v:`${pctBR(pctCripto)} cripto`,
         d:top?`maior ativo: ${top.simbolo} ${pctBR(top.peso)} da cripto`:"sem cripto"},
-    {id:"inv-3",n:3,k:aporte?`Aporte ${fmtBRL0(aporte.valor)}`:"Aporte",
+    {id:"inv-4",n:4,k:aporte?`Aporte ${fmtBRL0(aporte.valor)}`:"Aporte",
       v:kpiAp[0]?`${kpiAp[0].n} ${kpiAp[0].p}%`:"—",
       d:!aporte?"sem APORTE MENSAL vigente":!al.temPolitica?"cadastre a política"
         :kpiAp.length>1?kpiAp.slice(1).map(x=>`${x.n} ${x.p}%`).join(" · "):"pela política"},
@@ -4661,7 +4869,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
   return(
     <div className="flex flex-col">
       <div className="mb-3 text-meta text-gf-text-muted">
-        Carteiras e preços: {quando(st.cripto_sync)} · Cofrinhos: {quando(st.invest_sync)}
+        Carteiras e preços: {quando(st.cripto_sync)} · Cofrinhos: {quando(st.invest_sync)} · Mercado: {lidos.length?`dado de ${dataCurta(lidos[0].data)}`:"ainda não lido"}
       </div>
 
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4 md:gap-3.5">
@@ -4798,11 +5006,26 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
         <div id="inv-2b" className="scroll-mt-16"><CardAlocacao al={al} pt={pt} onIr={onIr}/></div>
       </Capitulo>
 
-      <Capitulo id="inv-3" n={3} titulo="Aporte" sub="PRIORIDADE → rebalanceamento pelo aporte → PISO · o porquê de cada destino">
-        <CardAporte al={al} pt={pt} mov={r.mov} periodo={r.periodo} aporte={aporte} onIr={onIr}/>
+      <Capitulo id="inv-3" n={3} titulo="Mercado" sub="zona = percentil do indicador na série do próprio ativo (Coin Metrics, diária)">
+        {lidos.length?(
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+            {lidos.map(m=><CardMercado key={m.ativo} m={m}/>)}
+          </div>
+        ):(
+          <div className={CARTAO_E2}><p className="m-0 text-small text-gf-text-dim">Sem leitura de mercado ainda: o Apps Script lê a Coin Metrics uma vez por dia (no primeiro sync e às 23h).</p></div>
+        )}
+        {st.mercado_erro&&<p className="mt-2 mb-0 text-meta break-words text-gf-amber-600">Mercado: {st.mercado_erro}</p>}
+        <p className="mt-2 mb-0 text-meta text-gf-text-muted">
+          Zona não é previsão: a estatística mostra a dispersão do que veio depois de dias parecidos. Por isso a zona aquecida só realiza junto com a banda.
+        </p>
       </Capitulo>
 
-      <Capitulo id="inv-4" n={4} titulo="Posições" sub="por caixa e por ativo">
+      <Capitulo id="inv-4" n={4} titulo="Ações e aporte" sub="a política aplicada às posições e ao aporte · PRIORIDADE → rebalanceamento → inclinação → PISO">
+        <CardAcoes acoes={acoes} vies={vies} semZona={semZona}/>
+        <div className="mt-3.5"><CardAporte al={al} pt={pt} mov={r.mov} periodo={r.periodo} aporte={aporte} onIr={onIr} zonas={zonas}/></div>
+      </Capitulo>
+
+      <Capitulo id="inv-5" n={5} titulo="Posições" sub="por caixa e por ativo">
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           <div className={cn(CARTAO_E2,"flex flex-col")}>
             <Rotulo>Caixas</Rotulo>
@@ -5713,6 +5936,7 @@ export default function App(){
   const [crPosicoes,setCrPosicoes]=useState([]);
   const [crPrecos,setCrPrecos]=useState([]);
   const [crHist,setCrHist]=useState([]);
+  const [mercado,setMercado]=useState([]);   // E3-H5: aba MERCADO
   // E3-H2: o que é pontual, lançado à mão na tela Investimentos.
   const [patManual,setPatManual]=useState([]);
   const [ajustes,setAjustes]=useState({});
@@ -5972,7 +6196,7 @@ export default function App(){
       // Uma aba por vez: com Promise.all, uma única aba faltando derrubaria a
       // leitura inteira e o Open Finance sumiria da tela sem erro visível.
       let ofTx=[],ofCards=[],ofBills=[],ofAdj={},ofSt={},listaPessoas=[],mapaPago={},listaMetas=[];
-      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[],crPr=[],crH=[],listaPat=[];
+      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[],crPr=[],crH=[],listaPat=[],merc=[];
       const lerAba=async(faixa,fn)=>{
         try{ return fn(await sheetsGet(faixa)); }
         catch(e){ console.warn(`Aba ${faixa.split("!")[0]} ausente ou ilegível.`,e); }
@@ -6001,6 +6225,7 @@ export default function App(){
         lerAba("CR_PRECOS!A2:H",       rows=>{crPr=rows.filter(r=>r[0]).map(rowToCrPreco);}),
         lerAba("CR_HIST!A2:H",         rows=>{crH=rows.filter(r=>r[0]).map(rowToCrHist);}),
         lerAba("PATRIMONIO_MANUAL!A2:F",rows=>{listaPat=rows.filter(r=>r[0]||r[3]).map(rowToPatManual);}),
+        lerAba("MERCADO!A2:R",         rows=>{merc=rows.filter(r=>r[0]).map(rowToMercado);}),
       ]);
       setOfTransacoes(ofTx);
       setOfCartoes(ofCards);
@@ -6018,6 +6243,7 @@ export default function App(){
       setCrPrecos(crPr);
       setCrHist(crH);
       setPatManual(listaPat);
+      setMercado(merc);
 
       const mesesOF=new Set(ofTx.map(t=>t.mesRef).filter(Boolean));
       const allMeses=new Set([...Object.keys(byMesRD),...Object.keys(byMesInv),
@@ -6078,10 +6304,11 @@ export default function App(){
         (await sheetsGet("OF_STATUS!A2:B")).filter(r=>r[0]).forEach(r=>{st[r[0]]=r[1];});
         const marca=marcaDoSync(st);
         if(!marca||marca===marcaOF.current) return;
-        const [tx,cards,bills,inv,invH,invM,crPos,crPr,crH]=await Promise.all([
+        const [tx,cards,bills,inv,invH,invM,crPos,crPr,crH,merc]=await Promise.all([
           sheetsGet("OF_TRANSACOES!A2:P"),sheetsGet("OF_CARTOES!A2:H"),sheetsGet("OF_FATURAS!A2:F"),
           sheetsGet("OF_INVESTIMENTOS!A2:O"),sheetsGet("OF_INVEST_HIST!A2:G"),sheetsGet("OF_INVEST_MOV!A2:I"),
           sheetsGet("CR_POSICOES!A2:L"),sheetsGet("CR_PRECOS!A2:H"),sheetsGet("CR_HIST!A2:H"),
+          sheetsGet("MERCADO!A2:R"),
         ]);
         const ofTx=tx.filter(r=>r[0]).map(rowToOfTx);
         // Leitura que falhou volta vazia (sheetsGet devolve [] em erro). Trocar a
@@ -6097,6 +6324,7 @@ export default function App(){
         if(crPos.length) setCrPosicoes(crPos.filter(r=>r[0]).map(rowToCrPosicao));
         if(crPr.length) setCrPrecos(crPr.filter(r=>r[0]).map(rowToCrPreco));
         if(crH.length) setCrHist(crH.filter(r=>r[0]).map(rowToCrHist));
+        if(merc.length) setMercado(merc.filter(r=>r[0]).map(rowToMercado));
         setOfStatus(st);
         // Mês que só existe no Open Finance (fatura nova) ganha balde vazio,
         // para aparecer no seletor como no carregamento inicial.
@@ -6836,7 +7064,7 @@ export default function App(){
           <TelaInvest patrimonio={patrimonio} cr={crInfo} precos={crPrecos} hist={crHist} carteiras={carteiras}
             ajustes={ajustes} reserva={reserva} manual={patManual} onManual={salvarPatManual}
             status={ofStatus} onIr={irParaAlvo} isMobile={isMobile} alocacao={alocacao}
-            aporte={metasVigentes(metas,mesRef).aporte}/>
+            aporte={metasVigentes(metas,mesRef).aporte} mercado={mercado}/>
         )}
 
         {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}

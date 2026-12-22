@@ -602,9 +602,11 @@ function sincronizar(motivo) {
     // Carteira fora do ar, chave vencida ou API mudando de formato não podem
     // custar a fatura.
     var cripto = _crStatus(sincronizarCripto);
+    // Mercado (E3-H5): 1× por dia basta (a série é diária), no mesmo try isolado.
+    var mercado = _mkPrecisaAtualizar(statusLer().mercado_sync) ? _mkStatus(atualizarMercado) : {};
 
     var segundos = Math.round((new Date() - inicio) / 1000);
-    statusGravar(Object.assign(invest, cripto, {
+    statusGravar(Object.assign(invest, cripto, mercado, {
       ultimo_sync: new Date(),
       ultimo_sync_motivo: motivo,
       ultimo_sync_resumo: cartoes.length + ' cartões · ' + res.gravadas + ' transações · ' +

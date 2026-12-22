@@ -49,8 +49,8 @@ história.**
 | H1 | Carteiras e saldos (Cadastros › Carteiras, `Cripto.gs`) | ✅ 22/12: publicada e validada (cadastro pelo formulário, leitura e totais por caixa) |
 | H2 | O hub do patrimônio (total, classes, variação, saúde, manual) | ✅ 22/12: publicada e validada |
 | H3 | A política de alocação (`ALOC`, `BANDA`, `PRIORIDADE`, `PISO` e `FORA` na aba `METAS`) | ✅ 22/12: publicada e validada |
-| H4 | "Onde coloco este aporte" (`sugerirAporte`) | 🔄 22/12: publicada, aguardando a validação |
-| H5 | Leituras de mercado e "o que fazer hoje" (`Mercado.gs`) | — |
+| H4 | "Onde coloco este aporte" (`sugerirAporte`) | ✅ 22/12: publicada e validada |
+| H5 | Leituras de mercado e "o que fazer hoje" (`Mercado.gs`) | 🔄 22/12: publicada, aguardando a validação |
 | H6 | Custo e histórico (reconstrução offline, custo médio) | — |
 | H7 | Movimentos daqui para a frente e lucro realizado | — |
 | H8 | Avisos no Telegram | — |
@@ -195,4 +195,7 @@ Daí a decisão abaixo: do lado da venda, a zona fala de risco, e quem manda rea
 | 22/12/2026 | H3: zero vale como valor nos tipos da política (menos a BANDA) | "BOLSA 0" é um alvo, e "PRIORIDADE 0 a partir de junho" é como se desliga a prioridade sem apagar o passado |
 | 22/12/2026 | H4: a inclinação pela zona fica para a H5, e o piso só vale com leitura de mercado | As duas dependem da zona. Sem ela o piso fica inativo e a tela diz por quê; a função já recebe as zonas |
 | 22/12/2026 | H4: na conferência, aplicado e resgatado à parte | O resgate do apartamento caía no período de janeiro e aparecia como "entrou negativo" |
+| 22/12/2026 | H5: a zona é o percentil do indicador principal só (MVRV no BTC e no ETH, preço / topo na SOL); o segundo indicador aparece para conferir | O mockup misturava (SOL p21 era a média dos dois). Um indicador decide, e a regra fica explicável. A SOL sai p23 |
+| 22/12/2026 | H5: a inclinação é cadastro (`INCLINACAO CRIPTO` na `METAS`) e só mexe no aporte | O alvo cadastrado continua sendo a referência da banda; a zona só desloca para onde vai o dinheiro novo |
+| 22/12/2026 | H5: o mercado é relido 1× por dia, no primeiro sync e às 23h | A série é diária. Reler a cada sync (webhook, botão) seria à toa |
 | 22/12/2026 | Existe um piso em zona de compra (`PISO` na `METAS`), e o valor é cadastro | Com a cripto acima do alvo, o rebalanceamento puro nunca compra, nem na zona mais barata. O piso garante uma parte do aporte nela enquanto estiver barata. Ele escolheu o valor no mockup, que simulava 0, 20 e 40% |

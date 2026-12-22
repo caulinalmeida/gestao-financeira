@@ -90,6 +90,9 @@ const alvos = [
   'function linhaAloc(', 'function alocacaoDe(',
   // E3-H4 (onde coloco este aporte)
   'function repartirPorAlvo(', 'function sugerirAporte(', 'function entrouNoAporte(',
+  // E3-H5 (mercado)
+  'function rowToMercado(', 'function zonaDe(', 'function zonasDeMercado(', 'function inclinacaoDe(',
+  'function inclinarAlvos(', 'function acoesDoDia(', 'function viesDoMes(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -118,9 +121,10 @@ const linhas = [
   extrairLinha('const ZONA_COMPRA_P='),
   extrairLinha('const ATIVO_REFERENCIA='),
   extrairLinha('const pctBR='),
+  extrairLinha('const ZONAS_P='),
 ].filter(Boolean);
 ok('todas as funções alvo foram encontradas', faltou.length === 0, faltou.join(', '));
-ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 20);
+ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 21);
 
 const ctx = {};
 vm.createContext(ctx);
@@ -1675,9 +1679,10 @@ console.log('\n=== 30. Recorrentes ativos e "a receber" ===');
 // ── 31. Dados novos do sincronizador, sem F5 ────────────────────────────────
 console.log('\n=== 31. Recarga das abas do Apps Script ===');
 {
-  eq('marca: último sync + investimentos + cripto',
-    ctx.marcaDoSync({ ultimo_sync: '2026-12-22T15:46:00Z', invest_sync: '2026-12-22T15:46:30Z', cripto_sync: '2026-12-22T23:05:00Z' }),
-    '2026-12-22T15:46:00Z|2026-12-22T15:46:30Z|2026-12-22T23:05:00Z');
+  eq('marca: último sync + investimentos + cripto + mercado',
+    ctx.marcaDoSync({ ultimo_sync: '2026-12-22T15:46:00Z', invest_sync: '2026-12-22T15:46:30Z', cripto_sync: '2026-12-22T23:05:00Z', mercado_sync: 'm' }),
+    '2026-12-22T15:46:00Z|2026-12-22T15:46:30Z|2026-12-22T23:05:00Z|m');
+  ok('o mercado sozinho muda a marca', ctx.marcaDoSync({ ultimo_sync: 'a', mercado_sync: 'b' }) !== ctx.marcaDoSync({ ultimo_sync: 'a', mercado_sync: 'c' }));
   ok('cripto sozinha muda a marca (o gatilho das 23h não passa pelo Pluggy)',
     ctx.marcaDoSync({ ultimo_sync: 'a', cripto_sync: 'b' }) !== ctx.marcaDoSync({ ultimo_sync: 'a', cripto_sync: 'c' }));
   eq('sem OF_STATUS não há marca (não troca nada na tela)', ctx.marcaDoSync({}), '');
@@ -1997,6 +2002,63 @@ console.log('\n=== 35. sugerirAporte ===');
   eq('entrou: a caixa da prioridade, aplicado e resgatado à parte', [conf['PRIORIDADE/RESERVA'].aplicado, conf['PRIORIDADE/RESERVA'].resgatado, conf['PRIORIDADE/RESERVA'].entrou].join(), '1000,200,800');
   eq('entrou: RF das caixas sem META', conf.RF.entrou, 50);
   eq('entrou: cripto ainda sem leitura (null)', [conf.CRIPTO.aplicado, conf.CRIPTO.entrou].join(), ',');
+}
+
+// ── 36. Mercado, inclinação e ações (E3-H5) ─────────────────────────────────
+console.log('\n=== 36. Mercado: zona, inclinação, ações ===');
+{
+  const m = ctx.rowToMercado(['btc', '2026-12-21', '44962.2', 'MVRV', '0.905148', '9.2', 'MM200S', '0.654', '0.1', 'MVRV ≤ hoje', '2010-07-18', '543', '1.41', '0.29', '100', '0.93', '71', 'x']);
+  eq('MERCADO: ativo, p1, estatística', [m.ativo, m.p1, m.valor1, m.n, m.mediana, m.desde].join(), 'BTC,9.2,0.905148,543,1.41,2010');
+  eq('MERCADO: número localizado também lê', ctx.rowToMercado(['ETH', '', '', '', '0,787', '12,3']).p1, 12.3);
+  eq('MERCADO: vazio é null', ctx.rowToMercado(['SOL', '', '', '', '', '']).p1, null);
+  eq('zonas: p10 compra, p35 barata, p65 neutra, p89 cara, p90 aquecida',
+    [10, 35, 65, 89, 90, null].map(p => ctx.zonaDe(p).rotulo).join(), 'zona de compra,barata,neutra,cara,aquecida,sem zona');
+  const zs = ctx.zonasDeMercado([m, ctx.rowToMercado(['SOL', '', '', '', '', ''])]);
+  ok('zonasDeMercado: só quem tem p1, p = p1', zs.BTC.p === 9.2 && !zs.SOL);
+  eq('inclinação por zona (I = 10)', [5, 20, 50, 80, 95, null].map(p => ctx.inclinacaoDe(p, 10)).join(), '10,5,0,-5,-10,0');
+  eq('inclinação 0 não mexe', ctx.inclinacaoDe(5, 0), 0);
+  const inc = ctx.inclinarAlvos([{ chave: 'RF', alvo: 60 }, { chave: 'CRIPTO', alvo: 40 }, { chave: 'BOLSA', alvo: 0 }, { chave: 'OUTRO', alvo: null }], { CRIPTO: 10 });
+  eq('inclinar: cripto +10, RF absorve, total igual, sem alvo intacto', inc.map(l => l.chave + ' ' + l.alvo).join(), 'RF 50,CRIPTO 50,BOLSA 0,OUTRO null');
+  eq('inclinar: guarda o alvo cadastrado', inc[1].alvoBase, 40);
+  eq('inclinar: não passa de 100', ctx.inclinarAlvos([{ chave: 'A', alvo: 95 }, { chave: 'B', alvo: 5 }], { A: 10 }).map(l => l.alvo).join(), '100,0');
+
+  const al = {
+    base: 10000, baseCripto: 4000, fora: [],
+    classes: [{ chave: 'RF', nome: 'Renda fixa', valor: 6000, pct: 60, alvo: 60, cor: 'a' }, { chave: 'CRIPTO', nome: 'Cripto', valor: 4000, pct: 40, alvo: 40, cor: 'b' }],
+    ativos: [
+      { chave: 'CRIPTO/BTC', nome: 'BTC', valor: 2000, base: 4000, pct: 50, alvo: 60, banda: 10, estado: 'dentro' },
+      { chave: 'CRIPTO/SOL', nome: 'SOL', valor: 1600, base: 4000, pct: 40, alvo: 25, banda: 10, estado: 'acima' },
+      { chave: 'CRIPTO/OUTRAS', nome: 'Outras', valor: 400, base: 4000, pct: 10, alvo: 15, banda: 10, estado: 'dentro' },
+    ],
+    modo: { alvo: null }, prioridade: {}, piso: {}, inclinacao: { CRIPTO: 10 },
+  };
+  const D = sg => Object.fromEntries(sg.destinos.map(d => [d.chave, d]));
+  const s0 = ctx.sugerirAporte(1000, al, { caixas: [] }, null);
+  ok('sem zona: inclinação inativa e avisada', s0.notas.some(n => /INCLINAÇÃO CRIPTO ± 10 p.p.: inativa/.test(n)) && Math.round(D(s0).CRIPTO.valor) === 400);
+  const s1 = ctx.sugerirAporte(1000, al, { caixas: [] }, { BTC: { p: 9 }, SOL: { p: 95 } });
+  eq('BTC p9: cripto 40 → 50 pela zona (a falta vai toda para a cripto)', Math.round(D(s1).CRIPTO.valor), 1000);
+  ok('o porquê mostra o alvo inclinado', /ALOC 40% → 50% pela zona \(BTC p9\)/.test(D(s1).CRIPTO.porque), D(s1).CRIPTO.porque);
+  const f1 = Object.fromEntries(D(s1).CRIPTO.filhos.map(x => [x.nome, x]));
+  ok('dentro da cripto: SOL aquecida não recebe, BTC em compra recebe', f1.SOL.valor < 0.5 && f1.BTC.valor > 0, JSON.stringify(D(s1).CRIPTO.filhos.map(x => [x.nome, Math.round(x.valor)])));
+  ok('o porquê do ativo traz a zona', /zona de compra \(p9\)/.test(f1.BTC.porque) && /aquecida \(p95\)/.test(f1.SOL.porque));
+  eq('a soma dos filhos é a cripto', Math.round(D(s1).CRIPTO.filhos.reduce((a, x) => a + x.valor, 0)), 1000);
+  const s2 = ctx.sugerirAporte(1000, al, { caixas: [] }, { BTC: { p: 95 } });
+  eq('BTC p95: cripto 40 → 30, o aporte vai para a RF', [Math.round(D(s2).RF.valor), Math.round(D(s2).CRIPTO.valor)].join(), '1000,0');
+
+  const ac = Object.fromEntries(ctx.acoesDoDia(al, s1, { BTC: { p: 9 }, SOL: { p: 95 } }).map(a => [a.nome, a]));
+  eq('ação: SOL aquecida e acima da banda → realizar', ac.SOL.acao, 'realizar');
+  eq('  até o teto da banda (40% − 35% de 4000)', Math.round(ac.SOL.valor), 200);
+  eq('ação: BTC recebe o aporte → comprar', ac.BTC.acao, 'comprar pelo aporte');
+  eq('ação: Outras sem zona, abaixo do alvo, também recebe', ac.Outras.acao, 'comprar pelo aporte');
+  eq('ação: sem aporte na cripto, Outras sem zona → segurar', Object.fromEntries(ctx.acoesDoDia(al, s2, { BTC: { p: 95 } }).map(a => [a.nome, a])).Outras.acao, 'segurar');
+  const ac2 = Object.fromEntries(ctx.acoesDoDia(al, s0, { SOL: { p: 20 } }).map(a => [a.nome, a]));
+  ok('acima da banda na zona barata: segurar, não realizar', ac2.SOL.acao === 'segurar' && /não realizar no fundo/.test(ac2.SOL.porque));
+  const ac3 = Object.fromEntries(ctx.acoesDoDia(al, s0, { SOL: { p: 95 } }).map(a => [a.nome, a]));
+  ok('aquecida mas dentro da banda não realiza', ac3.SOL.acao === 'realizar' && ctx.acoesDoDia({ ...al, ativos: [{ ...al.ativos[0], estado: 'dentro' }] }, s0, { BTC: { p: 95 } })[0].acao !== 'realizar');
+  eq('viés do mês', [ctx.viesDoMes({ BTC: { p: 9 } }).rotulo, ctx.viesDoMes({ BTC: { p: 50 } }).rotulo, ctx.viesDoMes({ BTC: { p: 70 } }).rotulo, ctx.viesDoMes({})].join('|'),
+    'mês de mais renda variável|mês neutro|mês de mais renda fixa|');
+  eq('INCLINACAO na METAS: vigente e sem aviso', JSON.stringify([ctx.metasVigentes([{ tipo: 'INCLINACAO', chave: 'CRIPTO', valor: 10, mesInicio: '2027-01', mesFim: '' }], '2027-02').inclinacao,
+    ctx.avisosMetas([{ tipo: 'INCLINACAO', chave: 'CRIPTO', valor: 10, mesInicio: '2027-01', mesFim: '' }])]), JSON.stringify([{ CRIPTO: 10 }, []]));
 }
 
 console.log('\n' + '='.repeat(52));

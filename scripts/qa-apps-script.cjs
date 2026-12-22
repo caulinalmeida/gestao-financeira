@@ -867,6 +867,48 @@ console.log('\n=== 13. Cripto: posições, dia e contrato ===');
   ok('rowToCrHist lê valor_brl na coluna 6', sandbox.COLS_CR_HIST[6] === 'valor_brl' && /function rowToCrHist\(row\)\{[\s\S]*?row\[6\]/.test(appSrc));
 }
 
+// ── 14. Mercado (E3-H5) ─────────────────────────────────────────────────────
+console.log('\n=== 14. Mercado: indicador, percentil, estatística ===');
+{
+  const S = sandbox;
+  const lin = (precos, mvrv) => precos.map((p, i) => ({ time: '2020-01-' + String(i + 1).padStart(2, '0') + 'T00:00:00Z', PriceUSD: String(p), CapMVRVCur: mvrv ? String(mvrv[i]) : undefined }));
+  eqArr('percentil: % dos valores ≤ x, nulos fora', [S._mkPercentil([1, 2, null, 3, 4], 2), S._mkPercentil([1, 2, 3, 4], 0), S._mkPercentil([null], 1)], [50, 0, null]);
+  eqArr('mediana par e ímpar', [S._mkMediana([3, 1, 2]), S._mkMediana([4, 1, 3, 2]), S._mkMediana([])], [2, 2.5, null]);
+  eqArr('topo: preço contra o máximo até o dia', S._mkIndicador('TOPO', lin([10, 20, 10, 40]), [10, 20, 10, 40]), [1, 1, 0.5, 1]);
+  const p200 = Array.from({ length: 201 }, (_, i) => i < 200 ? 10 : 20);
+  const mm = S._mkIndicador('MM200D', lin(p200), p200);
+  ok('MM 200 d: nulo antes de 200 dias, depois preço/média', mm[198] === null && mm[199] === 1 && Math.abs(mm[200] - 20 / (10.05)) < 1e-9);
+  eqArr('MVRV: o valor da série, vazio vira nulo', S._mkIndicador('MVRV', [{ CapMVRVCur: '0.9' }, { CapMVRVCur: '' }, {}], [1, 1, 1]), [0.9, null, null]);
+
+  // Série sintética: o preço dobra a cada 2 dias, e o MVRV de hoje é o mais baixo.
+  const precos = [1, 1, 2, 2, 4, 4, 8, 8, 16, 16];
+  const mvrv = [3, 2.5, 2, 1.8, 1.5, 1.2, 1.1, 1.0, 0.9, 0.5];
+  const l = S._mkLeitura({ ativo: 'BTC', ind1: 'MVRV', ind2: 'TOPO' }, lin(precos, mvrv), 2);
+  eq('leitura: data e preço de hoje', l.data + ' ' + l.preco_usd, '2020-01-10 16');
+  eq('leitura: MVRV mais baixo da série = p10', l.p1, 10);
+  eq('leitura: condição pelo lado de baixo', l.condicao, 'MVRV ≤ hoje');
+  eq('leitura: nenhum dia passado com MVRV ≤ 0,5 tem 2 dias à frente', l.n, 0);
+  eq('leitura: base = todos os dias com retorno em 2 dias', [Math.round(l.base_mediana * 100), l.base_positivos].join(), '100,100');
+  const l2 = S._mkLeitura({ ativo: 'X', ind1: 'MVRV' }, lin(precos, [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 3]), 2);
+  ok('acima da mediana, a condição vira ≥ hoje', l2.p1 === 100 && l2.condicao === 'MVRV ≥ hoje');
+  ok('preço inválido sai da série', S._mkLeitura({ ativo: 'X', ind1: 'TOPO' }, lin([1, 'x', 2]), 1).preco_usd === 2);
+  eq('sem o indicador de hoje: null', S._mkLeitura({ ativo: 'X', ind1: 'MVRV' }, lin([1, 2], [1, '']), 1), null);
+  eqArr('texto em notação JS', [S._mkTxt(0.905148292390103318), S._mkTxt(2.09e-8), S._mkTxt(null), S._mkTxt(NaN), S._mkTxt('a')], ['0.905148', '2.09e-8', '', '', 'a']);
+  const agora = new Date('2026-12-22T12:00:00Z');
+  eqArr('mercado relido 1× por dia', [S._mkPrecisaAtualizar('', agora), S._mkPrecisaAtualizar('2026-12-22T06:00:00Z', agora),
+    S._mkPrecisaAtualizar('2026-12-21T10:00:00Z', agora)], [true, false, true]);
+
+  eqArr('COLS_MERCADO', S.COLS_MERCADO, ['ativo', 'data', 'preco_usd', 'ind1', 'valor1', 'p1', 'ind2', 'valor2', 'p2',
+    'condicao', 'desde', 'n', 'mediana', 'pior', 'positivos', 'base_mediana', 'base_positivos', 'atualizado_em']);
+  const fM = appSrc.match(/MERCADO!A2:([A-Z])/);
+  ok('faixa MERCADO do app cobre as ' + S.COLS_MERCADO.length + ' colunas', fM && fM[1].charCodeAt(0) - 64 === S.COLS_MERCADO.length, fM && fM[1]);
+  const gar = fs.readFileSync(path.join(DIR, 'Sheets.gs'), 'utf8');
+  ok('garantirAbas() cria MERCADO', /aba\(ABA_MERCADO,\s*COLS_MERCADO\)/.test(gar));
+  const sync = fs.readFileSync(path.join(DIR, 'Sync.gs'), 'utf8');
+  ok('o sync chama o mercado isolado (_mkStatus) e grava no status', /_mkStatus\(atualizarMercado\)/.test(sync) && /Object\.assign\(invest, cripto, mercado,/.test(sync));
+  ok('o mercado só escreve na aba MERCADO', !/_gravarObjetos\((?!ABA_MERCADO)/.test(fs.readFileSync(path.join(DIR, 'Mercado.gs'), 'utf8')));
+}
+
 console.log('\n' + '='.repeat(52));
 console.log('RESULTADO: ' + passes + ' passaram, ' + falhas + ' falharam');
 console.log('='.repeat(52));

@@ -219,3 +219,21 @@ function _prop(nome, obrigatorio) {
   }
   return v;
 }
+
+// ── Mercado (E3-H5) ──────────────────────────────────────────────────────────
+// MERCADO: a leitura de hoje por ativo, reescrita a cada atualização (1× por dia).
+// Escritor: este script. Tudo vai como TEXTO em notação JS ("0.905"): é o app
+// quem formata, e o número localizado da planilha voltaria como "0,905".
+var ABA_MERCADO  = 'MERCADO';
+var COLS_MERCADO = ['ativo','data','preco_usd','ind1','valor1','p1','ind2','valor2','p2',
+                    'condicao','desde','n','mediana','pior','positivos',
+                    'base_mediana','base_positivos','atualizado_em'];
+// Os ativos com série longa na Coin Metrics Community e o indicador de cada um.
+// MVRV só existe para BTC e ETH; para a SOL, o preço contra o topo histórico.
+// ind1 decide a zona (o percentil p1; o rótulo é do app, zonaDe); ind2 é a segunda leitura.
+var MERCADO_ATIVOS = [
+  { ativo: 'BTC', cm: 'btc', ind1: 'MVRV', ind2: 'MM200S' },
+  { ativo: 'ETH', cm: 'eth', ind1: 'MVRV', ind2: 'MM200S' },
+  { ativo: 'SOL', cm: 'sol', ind1: 'TOPO', ind2: 'MM200D' }
+];
+var MERCADO_HORIZONTE_DIAS = 365;   // o retorno seguinte medido nas estatísticas

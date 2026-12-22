@@ -101,6 +101,7 @@ var HORA_CRIPTO = 23;
 
 function criptoDiario() {
   sincronizarCriptoAgora();
+  atualizarMercadoAgora();   // E3-H5: as zonas do dia
 }
 
 function syncDiario() {

@@ -81,7 +81,7 @@ O app faz `clear + append` total do que é dele; o Apps Script faz o mesmo do qu
 | Aba | Escritor |
 |---|---|
 | `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS`, `CRIPTO_CARTEIRAS`, `PATRIMONIO_MANUAL` | **o app** |
-| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV`, `CR_POSICOES`, `CR_PRECOS`, `CR_HIST` | **o Apps Script** |
+| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV`, `CR_POSICOES`, `CR_PRECOS`, `CR_HIST`, `MERCADO` | **o Apps Script** |
 
 Exceção controlada e única: a chave `pedido_sync` em `OF_STATUS` é escrita pelo app (botão "Atualizar agora") e lida/limpa pelo Apps Script.
 
@@ -354,6 +354,12 @@ data | endereco | chain | token | simbolo | qtd | valor_brl | atualizado_em
 `token` é o mint (Solana), o contrato em minúsculas (EVM) ou `nativo`. `qtd` e `preco_usd` vão como **texto
 em notação JS** (`2.09e-8`): o formato numérico da planilha zeraria o preço de um token de centavo.
 
+**MERCADO** (a leitura de hoje por ativo, reescrita 1× por dia; tudo em texto de notação JS)
+```
+ativo | data | preco_usd | ind1 | valor1 | p1 | ind2 | valor2 | p2 | condicao | desde | n | mediana | pior | positivos | base_mediana | base_positivos | atualizado_em
+```
+`p1` é o percentil do indicador principal na série do próprio ativo, e é ele que dá a zona (`zonaDe`, no app). `mediana`/`pior` são retornos em fração (1.41 = +141%) nos 365 dias seguintes aos dias com a mesma condição.
+
 **PATRIMONIO_MANUAL** (o que é pontual e não tem leitura automática: LP, ativo sem preço, bolsa sem Open Finance)
 ```
 descricao | classe | caixa | valor | atualizado | obs
@@ -461,9 +467,25 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
   dos destinos é sempre o valor; sem ALOC, o valor vira "Sem destino". Nada é vendido.
 - Sem leitura de mercado (`zonas` = null até a H5) o piso fica inativo, e a nota diz por quê.
 - O valor padrão é o APORTE MENSAL vigente; o campo da tela simula outro sem gravar nada.
+- **Inclinação (E3-H5):** `INCLINACAO CRIPTO` (p.p.) soma ao alvo da classe pela zona do BTC (+I até p10, +I/2 até
+  p35, 0 até p65, −I/2 até p90, −I acima), e as outras classes absorvem na proporção (`inclinarAlvos`). Cada ativo
+  com zona inclina metade, pela dele. Só mexe no aporte; a banda da seção Risco segue o alvo cadastrado.
 - **Sugerido × aplicado** (`entrouNoAporte`): os cofrinhos no período do mês do app, com aplicado e resgatado
   **à parte**. Somados, o resgate do apartamento (dez/2026) aparecia como "entrou negativo". A cripto fica "—"
   até os movimentos das carteiras serem lidos (H7).
+
+### Mercado e ações do dia (E3-H5)
+- `Mercado.gs` lê a série diária inteira da Coin Metrics Community (sem chave, uma página) de cada ativo de
+  `MERCADO_ATIVOS` (Config.gs): BTC e ETH pelo **MVRV** (e preço / MM 200 semanas), SOL pelo **preço / topo** (e
+  preço / MM 200 dias), porque a SOL não tem MVRV na Community. A zona é o percentil do ind1. Bateu número por
+  número com o mockup aprovado (BTC p9, +141% mediana, +29% pior).
+- Roda no primeiro sync do dia (`_mkPrecisaAtualizar`: 20h) e às 23h (`criptoDiario`), em try próprio: erro vai
+  para `mercado_erro`, e `mercado_sync` entra na `marcaDoSync`. Ativo que falhar mantém a linha de ontem.
+- Degraus (`zonaDe`): ≤p10 zona de compra, ≤p35 barata, ≤p65 neutra, <p90 cara, ≥p90 aquecida.
+- `acoesDoDia`: **realizar** só com zona aquecida **e** peso acima da banda (até o teto da banda); **comprar** quando
+  o aporte sugerido leva dinheiro ao ativo; senão **segurar** (acima da banda na zona barata também é segurar).
+  `viesDoMes`: o BTC ≤p35 é mês de mais renda variável, ≥p65 de mais renda fixa.
+- Ativo sem série longa (memecoin, token de protocolo) fica "sem zona" e conta em Outras.
 
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms
@@ -493,6 +515,7 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 | `sincronizarAgora()` | Sync completo, na hora |
 | `conferirFatura()` | Compara nosso total com o do banco, mês a mês |
 | `criarGatilhos()` | Liga o sync diário de rede (6h), o poller de 5 min (webhook + botão do app) e a foto da cripto às 23h |
+| `atualizarMercadoAgora()` | Só o mercado: relê a Coin Metrics e reescreve `MERCADO` |
 | `sincronizarCriptoAgora(carteiras?)` | Só a cripto (`CR_POSICOES`, `CR_PRECOS`, `CR_HIST`). Sem parâmetro, lê `CRIPTO_CARTEIRAS` |
 | `simularLimpezaHistorico()` / `limparHistorico()` | Apaga tudo anterior a `MES_MINIMO` (**app fechado**, ver `Limpeza.gs`) |
 | `limparSyncLog(n)` | Poda `OF_SYNC_LOG` para as últimas N linhas (padrão 200) |
