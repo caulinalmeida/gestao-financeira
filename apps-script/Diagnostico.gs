@@ -295,6 +295,78 @@ function testarWidgetUpdate() {
 }
 
 /**
+ * A credencial do Meu Pluggy consegue registrar webhook?
+ *
+ * Webhook é o único ganho possível no salto ① (banco → Pluggy): em vez de o
+ * gatilho adivinhar a hora, o Pluggy avisaria quando visitou o banco, e o sync
+ * rodaria na hora. O receptor seria um Web App do próprio Apps Script (doPost);
+ * quem chama é o Pluggy, então nenhum segredo vai para o bundle.
+ *
+ * O teste cria um webhook apontando para example.com e APAGA em seguida.
+ * Não deixa nada registrado. Rodar de novo responde em segundos.
+ */
+function testarWebhook() {
+  var log = [];
+  function p(s) { log.push(s); Logger.log(s); }
+  function chamar(metodo, caminho, corpo) {
+    var opts = {
+      method: metodo,
+      headers: { 'X-API-KEY': pluggyApiKey() },
+      muteHttpExceptions: true
+    };
+    if (corpo) { opts.contentType = 'application/json'; opts.payload = JSON.stringify(corpo); }
+    var resp = UrlFetchApp.fetch(PLUGGY_API + caminho, opts);
+    var body = null;
+    try { body = JSON.parse(resp.getContentText()); } catch (e) { body = { raw: resp.getContentText() }; }
+    var code = resp.getResponseCode();
+    return { ok: code >= 200 && code < 300, code: code, body: body };
+  }
+
+  p('=== A CREDENCIAL DO MEU PLUGGY REGISTRA WEBHOOK? ===');
+  p('');
+
+  var lista = chamar('get', '/webhooks');
+  p('1) Listar webhooks (GET /webhooks)');
+  p('   HTTP ' + lista.code + (lista.ok ? ' ✅' : ' ❌'));
+  p('   ' + JSON.stringify(lista.body).slice(0, 400));
+  p('');
+
+  var criar = chamar('post', '/webhooks', {
+    event: 'item/updated',
+    url: 'https://example.com/gestao-financeira-teste-webhook'
+  });
+  p('2) Criar webhook item/updated → example.com (POST /webhooks)');
+  p('   HTTP ' + criar.code + (criar.ok ? ' ✅' : ' ❌'));
+  p('   ' + JSON.stringify(criar.body).slice(0, 400));
+
+  if (criar.ok && criar.body && criar.body.id) {
+    var apagar = chamar('delete', '/webhooks/' + criar.body.id);
+    p('');
+    p('3) Apagar o webhook de teste (DELETE /webhooks/' + criar.body.id + ')');
+    p('   HTTP ' + apagar.code + (apagar.ok ? ' ✅' : ' ❌ — APAGAR À MÃO'));
+    p('');
+    p('🎉 Dá para registrar webhook. Próximo passo: Web App (doPost) como receptor.');
+  } else if (criar.body && criar.body.codeDescription === 'WEBHOOKS_WRITE_NOT_ALLOWED') {
+    // Medido em 22/12/2026. NÃO é a credencial ser somente leitura (como no
+    // connect_token): o Pluggy simplesmente não aceita webhook por API key, para
+    // nenhuma aplicação. A pergunta muda para "o Dashboard deixa cadastrar, e o
+    // webhook dispara para um item do Meu Pluggy?", e isso só se testa lá.
+    p('');
+    p('⚠️ Por API key não dá, para ninguém: o Pluggy só aceita webhook');
+    p('   cadastrado no Dashboard (Applications → Configure → Webhooks).');
+    p('   Falta saber se o Dashboard deixa, e se dispara para item do Meu Pluggy.');
+  } else if (criar.code === 403) {
+    p('');
+    p('⛔ 403 = autenticado sem permissão. Ler o corpo acima.');
+  } else {
+    p('');
+    p('⛔ Recusado (HTTP ' + criar.code + '). Ler o corpo acima antes de concluir.');
+  }
+
+  return log.join('\n');
+}
+
+/**
  * A cadência observada. Só faz sentido depois de alguns dias de registro —
  * é a diferença entre "acho que atualiza de manhã" e saber a que horas.
  */

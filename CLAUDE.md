@@ -98,9 +98,15 @@ BANCO ──①──► PLUGGY ──②──► PLANILHA ──③──► A
 Só o salto ② é nosso. O ① é do Pluggy e no Meu Pluggy **nem dá para forçar**.
 Se o ② rodar antes do ① no mesmo dia, o app fica um dia atrasado por
 construção — era o caso com um único sync às 5h. Por isso o padrão passou a ser
-**4 execuções/dia** (`HORAS_SYNC_PADRAO`, ajustável pela propriedade
-`HORAS_SYNC`). `OF_SYNC_LOG` registra cada observação, e `historicoSync()`
-mostra a que horas o Pluggy realmente visita — aí dá para alinhar o gatilho.
+4 execuções/dia, até o `historicoSync()` mostrar que o Pluggy visita o banco
+**uma vez por dia, ~00h25**. Desde 22/12/2026 quem dispara o sync é o **webhook**
+(ver abaixo), e sobrou um gatilho às 6h como rede (`HORAS_SYNC_PADRAO`,
+ajustável pela propriedade `HORAS_SYNC`). `OF_SYNC_LOG` registra cada observação.
+
+O salto ③ também deixou de depender do F5: com a aba visível, o app confere o
+`OF_STATUS` ao ganhar foco e a cada 2 min, e se o sync mudou relê **só as abas do
+Apps Script**. As do app estão em memória e podem ter gravação pendente no
+debounce; relê-las apagaria uma edição recente (seção 31 do `qa-app.cjs`).
 
 > A API **não expõe `nextAutoSyncAt`** para este item (verificado no dump cru), então
 > não há como consultar o agendamento: só observando ao longo dos dias.
@@ -145,6 +151,17 @@ Precedência, verificada contra dados reais do Itaú (fecha dia 3, vence dia 10)
 ### "Atualizar agora" sem endpoint público
 
 O app grava `pedido_sync = <timestamp>` em `OF_STATUS`; um gatilho de 5 min do Apps Script vê e dispara o sync. Evita Web App exposto, CORS e shared secret vazando no bundle público. Latência de até 5 minutos, sinalizada na UI.
+
+### Webhook do Pluggy (no ar desde 22/12/2026)
+
+`historicoSync()` mostrou que o Pluggy vai ao banco **uma vez por dia, ~00h25**, e quando se pede "Atualizar" no Passport (o antigo `meu.pluggy.ai`). Sincronizar mais vezes não traz nada; o que ajuda é saber **quando** ele foi. Daí o webhook (`Webhook.gs`):
+
+- Webhook **não se cadastra por API key** (`WEBHOOKS_WRITE_NOT_ALLOWED`, `testarWebhook()`): só no Dashboard de desenvolvedor, `dashboard.pluggy.ai` → aplicação → Webhooks.
+- O receptor é um **Web App do Apps Script** (`doPost`). É o único endpoint público do projeto, e é aceitável porque **quem chama é o Pluggy, não o browser**: nada vai para o bundle. Exige `?k=<WEBHOOK_TOKEN>` na URL; sem ele, ignora. A assinatura `X-Pluggy-Signature` não dá para conferir: o Apps Script não expõe cabeçalhos.
+- O `doPost` **não sincroniza**: deixa `WEBHOOK_PEDIDO` nas propriedades do script e o poller de 5 min faz o sync. Não grava em `OF_STATUS` porque `statusGravar()` reescreve a aba inteira e disputaria com um sync em andamento.
+- `historicoWebhook()` mostra o que chegou; `configurarWebhook()` devolve a URL (usa a propriedade `WEBHOOK_DEPLOY_ID`).
+- **`clasp push` não atualiza o Web App**: ele roda a versão da implantação. Mudou o `doPost`, rode `clasp update-deployment <id>`.
+- **Dispara para a conexão do Passport, mas com outro ID.** Medido: o `item/updated` chegou com `4c3f71f1…`, e o item do nosso sync é `3968198b…`. Os dois foram atualizados no mesmo minuto, ou seja, é a mesma conexão. Por isso o `doPost` **não filtra por item**: comparar com `PLUGGY_ITEM_IDS` descartava o aviso certo.
 
 ## Regras de negócio (IMPORTANTE — não alterar sem confirmar com o usuário)
 
@@ -391,10 +408,12 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 | `conferirPaginacao()` | Página a página do `/v2/transactions`, contra o total declarado pela API |
 | `sondarLacuna()` | Mesma pergunta em três formas, para saber se o buraco é da API ou da nossa chamada |
 | `testarWidgetUpdate()` | Se o widget do Pluggy Connect cabe no app (hoje: não, 403) |
+| `testarWebhook()` | Se dá para registrar webhook por API key (22/12/2026: não, `WEBHOOKS_WRITE_NOT_ALLOWED`; só pelo Dashboard) |
+| `historicoWebhook()` / `configurarWebhook()` | O que o webhook do Pluggy recebeu / a URL para cadastrar no Dashboard |
 | `testarConexao()` | Valida credenciais e lista os cartões conectados |
 | `sincronizarAgora()` | Sync completo, na hora |
 | `conferirFatura()` | Compara nosso total com o do banco, mês a mês |
-| `criarGatilhos()` | Liga o sync diário (5h) e o poller de 5 min |
+| `criarGatilhos()` | Liga o sync diário de rede (6h) e o poller de 5 min (webhook + botão do app) |
 | `simularLimpezaHistorico()` / `limparHistorico()` | Apaga tudo anterior a `MES_MINIMO` (**app fechado**, ver `Limpeza.gs`) |
 | `limparSyncLog(n)` | Poda `OF_SYNC_LOG` para as últimas N linhas (padrão 200) |
 | `simularMigracaoMeses()` / `migrarMeses()` | Migração `MAIO` → `2026-05` (já rodada) |

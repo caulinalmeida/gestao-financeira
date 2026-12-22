@@ -75,6 +75,8 @@ const alvos = [
   'function rowToInvest(', 'function rowToInvestHist(', 'function rowToInvestMov(',
   'function caixaDoInvest(', 'function investAtivo(', 'function metaDaCaixa(', 'function caixasDe(',
   'function evolucaoCaixas(', 'function periodoDoMes(', 'function movimentosDoPeriodo(',
+  // Dados novos do sincronizador sem F5
+  'function marcaDoSync(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -1643,6 +1645,33 @@ console.log('\n=== 30. Recorrentes ativos e "a receber" ===');
   eq('chave do recebido: mês, nome e total', k1, 'RECEBER|2027-01|RAFAEL|123.40');
   ok('outro total, outra chave (uma compra nova derruba o recebido)', ctx.chaveReceber('2027-01', 'Rafael', 150) !== k1);
   ok('não colide com a chave de um pago', !k1.startsWith('TX|') && !k1.startsWith('G|'));
+}
+
+// ── 31. Dados novos do sincronizador, sem F5 ────────────────────────────────
+console.log('\n=== 31. Recarga das abas do Apps Script ===');
+{
+  eq('marca: último sync + investimentos',
+    ctx.marcaDoSync({ ultimo_sync: '2026-12-22T15:46:00Z', invest_sync: '2026-12-22T15:46:30Z' }),
+    '2026-12-22T15:46:00Z|2026-12-22T15:46:30Z');
+  eq('sem OF_STATUS não há marca (não troca nada na tela)', ctx.marcaDoSync({}), '');
+  eq('status nulo também', ctx.marcaDoSync(null), '');
+  ok('investimento sozinho muda a marca',
+    ctx.marcaDoSync({ ultimo_sync: 'a', invest_sync: 'b' }) !== ctx.marcaDoSync({ ultimo_sync: 'a', invest_sync: 'c' }));
+
+  // O bloco da recarga só pode reler abas cujo escritor é o Apps Script. Reler
+  // uma aba do app por cima da memória apagaria uma edição ainda no debounce.
+  const ini = src.indexOf('// ── Dados novos do sincronizador, sem F5');
+  const fim = src.indexOf('// ── Login', ini);
+  const bloco = ini >= 0 && fim > ini ? src.slice(ini, fim) : '';
+  ok('bloco da recarga encontrado', bloco.length > 0);
+  const abasLidas = [...bloco.matchAll(/sheetsGet\("([A-Z_]+)!/g)].map(m => m[1]);
+  const doApp = ['RENDA_DESPESAS', 'CARTAO_CREDITO', 'INVESTIMENTOS', 'DICIONARIO', 'OF_AJUSTES',
+    'PESSOAS', 'CHECKLIST_PAGO', 'METAS'];
+  ok('relê só abas do Apps Script', abasLidas.length > 0 && abasLidas.every(a => !doApp.includes(a)),
+    abasLidas.filter(a => doApp.includes(a)).join(', '));
+  ok('sem token válido não chama a API (o getToken abriria o popup)', /!getStoredToken\(\)\) return/.test(bloco));
+  ok('não grava nada na planilha', !/sheets(Append|Clear|Update)\(/.test(bloco));
+  ok('leitura vazia não substitui a fatura', /if\(!ofTx\.length\) return/.test(bloco));
 }
 
 console.log('\n' + '='.repeat(52));

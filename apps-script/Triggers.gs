@@ -3,8 +3,9 @@
  *
  * Dois gatilhos:
  *
- *   1. syncDiario()          — 1× por dia, de madrugada. É o sync de verdade.
- *   2. verificarPedidoSync() — a cada 5 min, só lê uma célula e sai.
+ *   1. syncDiario()          — 1× por dia, às 6h. Rede de segurança do webhook.
+ *   2. verificarPedidoSync() — a cada 5 min: pedido do webhook (propriedade) ou
+ *                              do botão do app (célula em OF_STATUS).
  *
  * O item 2 é o truque que dá o botão "Atualizar agora" no app SEM expor um Web
  * App público na internet: o app já tem permissão de escrita na planilha, então
@@ -23,7 +24,12 @@
 //
 // Ajustável pela propriedade do script HORAS_SYNC (ex.: "7,13,20") depois de
 // descobrir o horário real do Pluggy com historicoSync().
-var HORAS_SYNC_PADRAO = [6, 11, 16, 21];
+//
+// Desde 22/12/2026 é UM horário só. historicoSync() mostrou o Pluggy indo ao
+// banco 1×/dia (~00h25), e o webhook (Webhook.gs) dispara o sync quando ele vai.
+// Os syncs das 11h, 16h e 21h liam sempre a mesma visita da madrugada. O das 6h
+// fica como rede: se um aviso do webhook se perder, o atraso máximo é de horas.
+var HORAS_SYNC_PADRAO = [6];
 
 function _horasSync() {
   var bruto = _prop('HORAS_SYNC', false);
@@ -92,6 +98,14 @@ function syncDiario() {
  * de um clique antigo, se o gatilho tiver ficado parado).
  */
 function verificarPedidoSync() {
+  // O webhook do Pluggy (Webhook.gs) deixa o pedido numa propriedade, não na
+  // planilha: ler propriedade é barato e não disputa OF_STATUS com o sync.
+  if (_consumirPedidoWebhook()) {
+    Logger.log('Pedido de sync recebido do webhook do Pluggy. Sincronizando...');
+    sincronizar('webhook do Pluggy');
+    return;
+  }
+
   var st = statusLer();
   var pedido = st['pedido_sync'];
   if (!pedido) return;

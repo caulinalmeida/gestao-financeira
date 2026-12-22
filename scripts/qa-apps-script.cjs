@@ -499,8 +499,13 @@ console.log('=== 10. _horasSync ===');
   const props = {};
   sandbox.PropertiesService = { getScriptProperties: () => ({ getProperty: k => props[k] || null }) };
   eqArr('sem propriedade, usa o padrao', sandbox._horasSync(), sandbox.HORAS_SYNC_PADRAO);
-  ok('o padrao tem mais de um horario -- um sync/dia atrasa o app em ate 24h',
-     sandbox.HORAS_SYNC_PADRAO.length > 1);
+  // Um horario so e aceitavel PORQUE o webhook dispara o sync quando o Pluggy
+  // vai ao banco. Se o poller deixar de consumir o pedido do webhook, um sync
+  // por dia volta a atrasar o app em ate 24h.
+  const srcTrig = fs.readFileSync(path.join(DIR, 'Triggers.gs'), 'utf8');
+  ok('ha pelo menos um horario de rede', sandbox.HORAS_SYNC_PADRAO.length >= 1);
+  ok('o poller consome o pedido do webhook (senao um horario so atrasa ate 24h)',
+     /function verificarPedidoSync\(\)\s*\{[\s\S]*?_consumirPedidoWebhook\(\)/.test(srcTrig));
 
   props.HORAS_SYNC = '7,13,20';
   eqArr('le a propriedade', sandbox._horasSync(), [7, 13, 20]);
@@ -686,6 +691,48 @@ console.log('\n=== 12. Investimentos: mapeamento, movimentos e histórico ===');
   ok('investimentos rodam DEPOIS de gravar a fatura', iFat > 0 && iInv > iFat);
   ok('investimentos ficam num try próprio dentro do sync',
      /try\s*\{[^}]*sincronizarInvestimentos\(items\.ids\)[\s\S]*?catch\s*\(eInv\)/.test(srcSync));
+}
+
+// ── Webhook do Pluggy ───────────────────────────────────────────────────────
+console.log('');
+console.log('=== Webhook (doPost) ===');
+{
+  const props = { WEBHOOK_TOKEN: 'tok123', PLUGGY_ITEM_IDS: '3968198b-aaaa' };
+  const store = {
+    getProperty: k => (k in props ? props[k] : null),
+    setProperty: (k, v) => { props[k] = String(v); },
+    deleteProperty: k => { delete props[k]; },
+  };
+  sandbox.PropertiesService = { getScriptProperties: () => store };
+  sandbox.ContentService = { MimeType: { TEXT: 'text' },
+    createTextOutput: t => ({ setMimeType: () => ({ texto: t }) }) };
+  const post = (k, corpo) => sandbox.doPost({ parameter: k === undefined ? {} : { k },
+    postData: { contents: JSON.stringify(corpo) } });
+
+  post(undefined, { event: 'item/updated', itemId: 'x' });
+  post('errado', { event: 'item/updated', itemId: 'x' });
+  ok('sem o token certo, nada é registrado nem pedido', !props.WEBHOOK_LOG && !props.WEBHOOK_PEDIDO);
+
+  const r = post('tok123', { event: 'item/updated', itemId: '4c3f71f1-bbbb' });
+  ok('responde texto (o Pluggy só precisa de 2xx/3xx)', r && r.texto === 'ok');
+  ok('item com ID do lado do Passport (outro que o PLUGGY_ITEM_IDS) pede sync', !!props.WEBHOOK_PEDIDO);
+  ok('o pedido é consumido uma vez', sandbox._consumirPedidoWebhook() === true && sandbox._consumirPedidoWebhook() === false);
+
+  post('tok123', { event: 'item/error', itemId: 'x' });
+  ok('evento que não é dado novo só registra, não pede sync', !props.WEBHOOK_PEDIDO);
+  ok('log guarda o que chegou', JSON.parse(props.WEBHOOK_LOG).length === 2);
+
+  props.WEBHOOK_PEDIDO = new Date(Date.now() - 31 * 60000).toISOString();
+  ok('pedido com mais de 30 min é descartado', sandbox._consumirPedidoWebhook() === false && !props.WEBHOOK_PEDIDO);
+
+  for (let i = 0; i < 40; i++) post('tok123', { event: 'item/updated', itemId: 'x' });
+  ok('log não cresce sem limite', JSON.parse(props.WEBHOOK_LOG).length === sandbox.WEBHOOK_LOG_MAX);
+
+  const srcWh = fs.readFileSync(path.join(DIR, 'Webhook.gs'), 'utf8');
+  const corpoPost = (srcWh.match(/function doPost\(e\)\s*\{[\s\S]*?\n\}/) || [''])[0];
+  ok('doPost não sincroniza nem grava em OF_STATUS (disputaria com o sync)',
+     corpoPost && !/sincronizar|statusGravar|SpreadsheetApp/.test(corpoPost));
+  ok('token e ID da implantação não estão no código', !/AKfycb|[0-9a-f]{32}/.test(srcWh));
 }
 
 console.log('\n' + '='.repeat(52));

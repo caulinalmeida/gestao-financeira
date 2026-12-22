@@ -921,6 +921,18 @@ function rowToInvestMov(row){
     ir:parseBRL(row[6]),iof:parseBRL(row[7])};
 }
 
+/**
+ * Assinatura do último sync do Apps Script: muda quando há dado novo nas abas
+ * OF_*. Vazia quando o OF_STATUS não veio (aba ilegível, token recusado): aí
+ * não se sabe nada, e quem chama não deve trocar o que está na tela.
+ */
+function marcaDoSync(status){
+  const s=status||{};
+  const u=String(s.ultimo_sync||"").trim();
+  if(!u) return "";
+  return u+"|"+String(s.invest_sync||"").trim();
+}
+
 /** A caixa de um CDB, ou "" se o usuário ainda não disse. */
 function caixaDoInvest(id,ajustes){
   return String(ajustes?.[chaveAjuste("INV",id)]?.apelido||"").trim();
@@ -4614,6 +4626,72 @@ export default function App(){
   // setSyncStatus("carregando...") de dentro de loadAllData é o alvo dela.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(()=>{ if(getStoredToken()) loadAllData(); },[]);
+
+  // ── Dados novos do sincronizador, sem F5 ──────────────────────────────────
+  // O webhook do Pluggy faz o Apps Script sincronizar sozinho; sem isto, o app
+  // aberto só veria o resultado no F5. Ao voltar para a aba (e a cada 2 min com
+  // ela visível) lê o OF_STATUS e, se o sync mudou, relê as abas do Apps Script.
+  //
+  // SÓ as abas cujo escritor é o Apps Script. As do app (contas, OF_AJUSTES,
+  // CHECKLIST_PAGO...) estão em memória e podem ter gravação pendente no
+  // debounce; reler a planilha por cima apagaria uma edição de segundos atrás.
+  //
+  // Sem token válido não faz nada: o getToken() abriria o popup de login
+  // sozinho, sem o usuário ter clicado em nada.
+  const marcaOF=useRef("");
+  useEffect(()=>{ if(ofStatus&&Object.keys(ofStatus).length) marcaOF.current=marcaDoSync(ofStatus); },[ofStatus]);
+  useEffect(()=>{
+    let lendo=false,ultimaVez=0;
+    const conferir=async()=>{
+      if(document.visibilityState!=="visible"||lendo||!getStoredToken()) return;
+      if(!marcaOF.current||Date.now()-ultimaVez<20000) return;
+      lendo=true; ultimaVez=Date.now();
+      try{
+        const st={};
+        (await sheetsGet("OF_STATUS!A2:B")).filter(r=>r[0]).forEach(r=>{st[r[0]]=r[1];});
+        const marca=marcaDoSync(st);
+        if(!marca||marca===marcaOF.current) return;
+        const [tx,cards,bills,inv,invH,invM]=await Promise.all([
+          sheetsGet("OF_TRANSACOES!A2:P"),sheetsGet("OF_CARTOES!A2:H"),sheetsGet("OF_FATURAS!A2:F"),
+          sheetsGet("OF_INVESTIMENTOS!A2:O"),sheetsGet("OF_INVEST_HIST!A2:G"),sheetsGet("OF_INVEST_MOV!A2:I"),
+        ]);
+        const ofTx=tx.filter(r=>r[0]).map(rowToOfTx);
+        // Leitura que falhou volta vazia (sheetsGet devolve [] em erro). Trocar a
+        // fatura inteira por nada seria pior que ficar com a de antes.
+        if(!ofTx.length) return;
+        setOfTransacoes(ofTx);
+        setOfCartoes(cards.filter(r=>r[0]).map(rowToOfCartao));
+        setOfFaturas(bills.filter(r=>r[0]).map(rowToOfFatura));
+        setOfInvest(inv.filter(r=>r[0]).map(rowToInvest));
+        setOfInvestHist(invH.filter(r=>r[1]).map(rowToInvestHist));
+        setOfInvestMov(invM.filter(r=>r[0]).map(rowToInvestMov));
+        setOfStatus(st);
+        // Mês que só existe no Open Finance (fatura nova) ganha balde vazio,
+        // para aparecer no seletor como no carregamento inicial.
+        setDadosMes(prev=>{
+          const novos=[...new Set(ofTx.map(t=>t.mesRef).filter(m=>m&&!prev[m]))];
+          if(!novos.length) return prev;
+          const next={...prev};
+          novos.forEach(m=>{next[m]={contas:[],investimentos:[],fatura:[],manual:[]};});
+          return next;
+        });
+        setSyncStatus("dados novos do banco ✓");
+        setTimeout(()=>setSyncStatus(""),4000);
+      }catch(e){
+        console.warn("Não deu para conferir dados novos do sincronizador.",e);
+      }finally{
+        lendo=false;
+      }
+    };
+    document.addEventListener("visibilitychange",conferir);
+    window.addEventListener("focus",conferir);
+    const timer=setInterval(conferir,2*60*1000);
+    return()=>{
+      document.removeEventListener("visibilitychange",conferir);
+      window.removeEventListener("focus",conferir);
+      clearInterval(timer);
+    };
+  },[]);
 
   // ── Login ─────────────────────────────────────────────────────────────────
   const handleLogin=async()=>{
