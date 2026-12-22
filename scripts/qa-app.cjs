@@ -95,6 +95,8 @@ const alvos = [
   'function inclinarAlvos(', 'function acoesDoDia(', 'function viesDoMes(',
   // E3-H6 (custo e resultado)
   'function rowToCrMov(', 'function custoMedioCripto(', 'function resultadoCripto(', 'function resultadoPorCaixa(',
+  // E3-H7 (vendas e a cripto no aporte)
+  'function criptoNoPeriodo(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -2118,6 +2120,36 @@ console.log('\n=== 37. Custo médio e resultado ===');
   eq('por caixa: o custo do SOL se divide pelo valor (Hold 2/3, Cauã 1/3)', [Math.round(cx.Hold.custo), Math.round(cx['Cauã'].custo)].join(), [Math.round(1714 * 2 / 3 + 2000), Math.round(1714 / 3 + 286)].join());
   eq('por caixa: Risco só tem o sem custo', [cx.Risco.custo, cx.Risco.resultado, cx.Risco.semCusto].join(), '0,,50');
   eq('sem CR_MOV: nada coberto, nada inventado', ctx.resultadoCripto(cr, ctx.custoMedioCripto([])).custo, 0);
+}
+
+// ── 38. Vendas, lucro e a cripto no aporte (E3-H7) ──────────────────────────
+console.log('\n=== 38. Vendas, lucro e a cripto no aporte ===');
+{
+  const M = (data, ativo, tipo, qtd, brl, origem, obs) => ctx.rowToCrMov(['i' + data + ativo + tipo, data + 'T12:00:00Z', ativo, tipo,
+    qtd == null ? '' : String(qtd), brl == null ? '' : String(brl), '', 'X', origem || 'CHAIN', '', obs || '']);
+  const movs = [
+    M('2026-01-01', 'SOL', 'COMPRA', 2, 2000, 'HISTORICO'),
+    M('2027-01-10', 'SOL', 'VENDA', 1, 600, 'CHAIN', 'troca por USDC'), M('2027-01-10', 'USDC', 'COMPRA', 120, 600, 'CHAIN', 'troca de SOL'),
+    M('2027-01-12', 'BTC', 'ENTRADA', 0.01, 3000), M('2027-01-20', 'SOL', 'SAIDA', 0.5, 150),
+    M('2027-01-25', 'PONKE', 'VENDA', 100, 30), // sem compra
+  ];
+  const c = ctx.custoMedioCripto(movs);
+  eq('venda listada com custo da parte vendida e resultado', JSON.stringify(c.vendas.map(v => [v.ativo, v.valor, v.custo, v.resultado, v.obs])),
+    JSON.stringify([['SOL', 600, 1000, -400, 'troca por USDC'], ['PONKE', 30, 0, 0, '']]));
+  eq('venda sem compra: cobre 0', c.vendas[1].cobre, 0);
+  eq('realizado do ano soma as vendas', c.realizadoPorAno['2027'], -400);
+  eq('a stablecoin recebida nasce com o valor da troca', c.ativos.USDC.medio, 5);
+  eq('ENTRADA vira custo pelo valor de mercado', c.ativos.BTC.medio, 300000);
+  eq('SAIDA sai pelo médio, sem realizar', [c.ativos.SOL.qtd, c.ativos.SOL.custo, c.ativos.SOL.realizado].join(), '0.5,500,-400');
+  eq('externos: entradas e saídas de fora', c.externos.map(e => e.tipo + ' ' + e.ativo + ' ' + e.valor).join(), 'ENTRADA BTC 3000,SAIDA SOL 150');
+
+  const per = { ini: '2027-01-11', fim: '2027-02-10' };
+  eq('cripto no período: ENTRADA/APORTE entram, SAIDA/RESGATE saem, troca fica fora',
+    JSON.stringify(ctx.criptoNoPeriodo([...movs, M('2027-02-11', 'BRL', 'APORTE', null, 999)], per)), JSON.stringify({ aplicado: 3000, resgatado: 150, n: 2 }));
+  eq('sem movimento lido: null (a tela diz "—")', ctx.criptoNoPeriodo([], per), null);
+  const sug = { destinos: [{ chave: 'CRIPTO', nome: 'Cripto', valor: 1000 }] };
+  eq('entrou: a cripto pelo CR_MOV', JSON.stringify(ctx.entrouNoAporte(sug, {}, { caixas: [] }, {}, { aplicado: 3000, resgatado: 150 })[0]),
+    JSON.stringify({ chave: 'CRIPTO', nome: 'Cripto', sugerido: 1000, aplicado: 3000, resgatado: 150, entrou: 2850 }));
 }
 
 console.log('\n' + '='.repeat(52));

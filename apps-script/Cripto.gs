@@ -473,14 +473,24 @@ function sincronizarCripto(lista) {
   _gravarObjetos(ABA_CR_PRECOS, COLS_CR_PRECOS, precosNovo,
     ['data', 'chain', 'token', 'preco_usd', 'preco_brl'], []);
 
+  // Os movimentos (H7): num try próprio, como a cripto no sync. Uma falha
+  // aqui não perde a foto das posições, que já foi gravada.
+  var mov = { resumo: '', erro: '' };
+  try {
+    mov = sincronizarMovimentos(carteiras, novas, precosNovo, cot.fx);
+  } catch (e) {
+    mov.erro = String(e.message || e);
+  }
+
   var total = novas.reduce(function (s, p) {
     return s + (p.valor_brl >= CR_VALOR_MIN_BRL ? p.valor_brl : 0);
   }, 0);
   var semPreco = novas.filter(function (p) { return p.valor_brl === null; }).length;
   return {
     resumo: Object.keys(lidas).length + ' de ' + carteiras.length + ' carteira(s) · R$ ' + total.toFixed(2) +
-            ' · ' + novas.length + ' posições (' + semPreco + ' sem preço) · US$ 1 = R$ ' + cot.fx.toFixed(4),
-    erro: falhas.concat(cot.aviso ? [cot.aviso] : []).join(' | ')
+            ' · ' + novas.length + ' posições (' + semPreco + ' sem preço) · US$ 1 = R$ ' + cot.fx.toFixed(4) +
+            (mov.resumo ? ' · ' + mov.resumo : ''),
+    erro: falhas.concat(cot.aviso ? [cot.aviso] : [], mov.erro ? ['movimentos: ' + mov.erro] : []).join(' | ')
   };
 }
 

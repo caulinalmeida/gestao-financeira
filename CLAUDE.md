@@ -360,7 +360,7 @@ ativo | data | preco_usd | ind1 | valor1 | p1 | ind2 | valor2 | p2 | condicao | 
 ```
 `p1` é o percentil do indicador principal na série do próprio ativo, e é ele que dá a zona (`zonaDe`, no app). `mediana`/`pior` são retornos em fração (1.41 = +141%) nos 365 dias seguintes aos dias com a mesma condição.
 
-**CR_MOV** (o histórico de custo da cripto; hoje só o ledger importado, origem `HISTORICO`)
+**CR_MOV** (o histórico de custo da cripto: o ledger importado, origem `HISTORICO`, e o que o sync lê das carteiras, origem `CHAIN`)
 ```
 mov_id | data | ativo | tipo | qtd | valor_brl | valor_usd | fonte | origem | ref | obs | atualizado_em
 ```
@@ -515,6 +515,27 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 - A troca de 05/12/2026 (USDT/USDC → BTC na Binance) não veio no Transaction History: está em `cripto-ajustes.csv`,
   inferida dos depósitos e do saque. O script avisa quando há depósito/saque depois do fim do export.
 
+### Movimentos das carteiras e lucro realizado (E3-H7)
+- `Movimentos.gs` roda dentro de `sincronizarCripto`, depois das posições, num try próprio (erro vai junto do
+  `cripto_erro`). Lê as transações a partir de `CR_MOV_INICIO` (Config.gs, o dia seguinte ao ledger da H6): Helius
+  enhanced transactions (Solana, o líquido sai do `accountData`, wSOL soma no SOL), Alchemy `alchemy_getAssetTransfers`
+  de e para a carteira nas três redes (agrupado por hash; o gás não vem) e mempool.space (BTC, com a taxa).
+- **Cursor por carteira** nas propriedades do script (`CRMOV_<rede>_<hash do endereço>`): a última assinatura na
+  Solana, o último bloco por rede EVM. Só anda **depois** de gravar. O `mov_id` é determinístico (carteira + hash +
+  token + tipo), então reler não duplica.
+- `_mvClassificar`: sai uma moeda e entra outra → VENDA + COMPRA pelo mesmo valor (a stablecoin da troca; senão o
+  preço do dia do `CR_PRECOS`, senão o de hoje), e o nativo que sai junto é TAXA. Só entra, de fora → ENTRADA pelo
+  mercado (o custo: o caso comum é o saque da Binance). Só sai → SAIDA. Contrapartes todas próprias (qualquer
+  endereço da `CRIPTO_CARTEIRAS`, ativo ou não) → neutro. Token sem preço que só entra (spam) e perna abaixo de
+  R$ 1 não gravam. Stablecoin só vale pelo símbolo em ASCII: o spam usa letra cirílica ("UЅDС").
+- `simularMovimentos(desde)` (SondagemMov.gs) roda as regras desde outra data sem gravar nem mexer nos cursores. Em
+  22/12 bateu com o Delta troca a troca (USDT → PONKE, ETH → USDT).
+- No app: `custoMedioCripto` lista cada venda (`vendas`, com o custo da parte vendida) e o que entrou e saiu de fora
+  (`externos`); o card **Vendas e lucro** mostra por ano. `criptoNoPeriodo` preenche a cripto do "Sugerido × entrou"
+  do aporte (ENTRADA/APORTE contra SAIDA/RESGATE; troca não é dinheiro novo).
+- Recompensa de stake líquido (JitoSOL) não gera transação: está no preço do token. Compra feita na Binance só
+  aparece quando sai para a carteira (ENTRADA pelo mercado do dia).
+
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms
 - Ambos fazem **clear + append completo** das abas relevantes — apagam tudo e reescrevem do zero, iterando por todos os meses em memória. Intencional pela simplicidade; pode ficar lento com muito histórico (ok até uns 2-3 anos, considerar otimizar depois)
@@ -544,6 +565,7 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 | `conferirFatura()` | Compara nosso total com o do banco, mês a mês |
 | `criarGatilhos()` | Liga o sync diário de rede (6h), o poller de 5 min (webhook + botão do app) e a foto da cripto às 23h |
 | `atualizarMercadoAgora()` | Só o mercado: relê a Coin Metrics e reescreve `MERCADO` |
+| `simularMovimentos(desde)` | As regras da H7 contra as transações reais desde outra data, sem gravar (só tipo, ativo, valor) |
 | `importarHistoricoCripto(linhas, parte)` | Grava o ledger do histórico no `CR_MOV` (chamado por `node scripts/cripto-historico.cjs --importar`) |
 | `sincronizarCriptoAgora(carteiras?)` | Só a cripto (`CR_POSICOES`, `CR_PRECOS`, `CR_HIST`). Sem parâmetro, lê `CRIPTO_CARTEIRAS` |
 | `simularLimpezaHistorico()` / `limparHistorico()` | Apaga tudo anterior a `MES_MINIMO` (**app fechado**, ver `Limpeza.gs`) |

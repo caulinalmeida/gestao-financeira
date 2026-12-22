@@ -993,6 +993,66 @@ console.log('\n=== 16. Ledger offline (scripts/cripto-historico.cjs) ===');
   ok('o ledger sai em docs/privado (ignorada pelo git)', /'docs', 'privado', 'cripto-ledger\.csv'/.test(src));
 }
 
+console.log('\n=== 17. Movimentos das carteiras (E3-H7) ===');
+{
+  const S = sandbox;
+  const EU = 'EuSoLWa11etXXXXXXXXXXXXXXXXXXXXXXXXXXXX', OUTRA = 'MinhaOutraXXXXXXXXXXXXXXXXXXXXXXXXXXXXX', FORA = 'AlguemDeForaXXXXXXXXXXXXXXXXXXXXXXXXXX';
+  const PONKE = 'PonkeMintXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX', USDC = 'UsdcMintXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX', SPAM = 'SpamMintXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX';
+  eq('hash estável e curto', S._mvHash('a|b').length + ' ' + (S._mvHash('a|b') === S._mvHash('a|b')) + ' ' + (S._mvHash('a|b') !== S._mvHash('a|c')), '12 true true');
+  const tb = (mint, raw, dec) => ({ userAccount: EU, mint, rawTokenAmount: { tokenAmount: String(raw), decimals: dec } });
+  const swap = S._mvDeltasSolana({ signature: 'sig1', timestamp: 1798000000, accountData: [
+    { account: EU, nativeBalanceChange: -2005000, tokenBalanceChanges: [tb(USDC, -50000000, 6)] },
+    { account: 'x', nativeBalanceChange: 0, tokenBalanceChanges: [tb(PONKE, 1000000000, 6), tb(S.MV_WSOL, 0, 9)] }],
+    tokenTransfers: [{ fromUserAccount: EU, toUserAccount: 'Pool' }, { fromUserAccount: 'Pool', toUserAccount: EU }] }, EU);
+  eq('Solana: líquido por token (taxa no nativo; wSOL soma no SOL)', JSON.stringify(swap.deltas), JSON.stringify({ nativo: -0.002005, [USDC]: -50, [PONKE]: 1000 }));
+  eq('Solana: transação com erro não conta', S._mvDeltasSolana({ transactionError: 'x' }, EU), null);
+
+  const sim = { [USDC]: 'USDC', [PONKE]: 'PONKE', [SPAM]: 'FREE' };
+  const ctx = {
+    endereco: EU, fx: 5, minBrl: 1, fonte: 'SOLANA',
+    proprios: a => a === EU || a === OUTRA,
+    simbolo: (c, t) => t === 'nativo' ? 'SOL' : sim[t] || '',
+    preco: (c, t, d) => ({ nativo: 1000, [PONKE]: 0.3 })[t] ?? null,
+  };
+  const L = ls => ls.map(l => l.tipo + ' ' + l.ativo + ' ' + l.qtd + ' ' + l.valor_brl).join(' | ');
+  eq('troca: VENDA do que saiu e COMPRA do que entrou pela stablecoin; o SOL que sai junto é TAXA',
+    L(S._mvClassificar(swap, ctx)), 'VENDA USDC 50 250 | COMPRA PONKE 1000 250 | TAXA SOL 0.002005 ');
+  ok('troca: origem CHAIN, ref = hash, obs diz a troca', (r => r.origem === 'CHAIN' && r.ref === 'sig1' && /troca de USDC/.test(r.obs))(S._mvClassificar(swap, ctx)[1]));
+  const ev = (deltas, cps) => ({ chain: 'solana', hash: 'h', data: '2027-01-10T10:00:00.000Z', deltas, simbolos: {}, contrapartes: cps });
+  eq('troca sem stablecoin: vale o que entrou, pelo preço do dia', L(S._mvClassificar(ev({ nativo: -0.5, [PONKE]: 2000 }, ['Pool']), ctx)), 'VENDA SOL 0.5 600 | COMPRA PONKE 2000 600');
+  eq('entre carteiras próprias: neutro', S._mvClassificar(ev({ nativo: -1 }, [OUTRA]), ctx).length, 0);
+  eq('saída para fora: SAIDA pelo mercado', L(S._mvClassificar(ev({ nativo: -1 }, [FORA]), ctx)), 'SAIDA SOL 1 1000');
+  eq('entrada de fora: ENTRADA pelo mercado (o custo)', L(S._mvClassificar(ev({ nativo: 2 }, [FORA]), ctx)), 'ENTRADA SOL 2 2000');
+  eq('spam sem preço que só entra: nada', S._mvClassificar(ev({ [SPAM]: 1e6 }, [FORA]), ctx).length, 0);
+  eq('poeira (1 lamport): nada', S._mvClassificar(ev({ nativo: 1e-9 }, [FORA]), ctx).length, 0);
+  eq('stablecoin falsa (letra cirílica) não vale como dólar', S._mvClassificar({ ...ev({ x: 700 }, [FORA]), simbolos: { x: 'UЅDС' } }, ctx).length, 0);
+  const ids = S._mvClassificar(swap, ctx).map(l => l.mov_id);
+  ok('mov_id: estável e diferente por perna', ids[0] !== ids[1] && ids[0] === S._mvClassificar(swap, ctx)[0].mov_id && /^chain:/.test(ids[0]));
+
+  const evm = S._mvDeltasEvm([
+    { hash: '0xa', from: '0xEU', to: '0xrouter', value: 0.05, category: 'external', asset: 'ETH', blockNum: '0x10', metadata: { blockTimestamp: '2027-01-02T00:00:00Z' } },
+    { hash: '0xa', from: '0xrouter', to: '0xeu', value: 150, category: 'erc20', asset: 'USDT', rawContract: { address: '0xDAC' }, blockNum: '0x10', metadata: { blockTimestamp: '2027-01-02T00:00:00Z' } },
+    { hash: '0xb', from: '0xspam', to: '0xeu', value: 700, category: 'erc20', asset: 'UЅDС', rawContract: { address: '0xbad' }, blockNum: '0x11', metadata: { blockTimestamp: '2027-01-03T00:00:00Z' } },
+  ], '0xEu', 'ethereum');
+  eq('EVM: agrupa por hash, contrato em minúsculas, símbolo da Alchemy', evm.map(e => e.hash + JSON.stringify(e.deltas) + JSON.stringify(e.simbolos)).join(' '),
+    '0xa{"nativo":-0.05,"0xdac":150}{"nativo":"ETH","0xdac":"USDT"} 0xb{"0xbad":700}{"0xbad":"UЅDС"}');
+  eq('EVM: troca ETH → USDT', L(S._mvClassificar(evm[0], { ...ctx, preco: () => null })), 'VENDA ETH 0.05 750 | COMPRA USDT 150 750');
+
+  const btc = S._mvDeltasBtc({ txid: 't', status: { confirmed: true, block_time: 1798000000 },
+    vin: [{ prevout: { scriptpubkey_address: 'bc1eu', value: 100000 } }],
+    vout: [{ scriptpubkey_address: 'bc1fora', value: 60000 }, { scriptpubkey_address: 'bc1eu', value: 39000 }] }, 'bc1eu');
+  eq('BTC: líquido com a taxa, contraparte é o destino', JSON.stringify([btc.deltas.nativo, btc.contrapartes]), JSON.stringify([-0.00061, ['bc1fora']]));
+  eq('BTC: não confirmada fica para depois', S._mvDeltasBtc({ status: { confirmed: false } }, 'x'), null);
+
+  const m = S._mvMesclar([{ mov_id: 'a', data: '2024' }, { mov_id: 'b', data: '2027-01' }], [{ mov_id: 'b', data: 'X' }, { mov_id: 'c', data: '2026' }]);
+  eq('mesclar: o mov_id que já existe fica; ordem por data', m.todos.map(o => o.mov_id + o.data).join() + ' ' + m.novos, 'a2024,c2026,b2027-01 1');
+  const cr = fs.readFileSync(path.join(DIR, 'Cripto.gs'), 'utf8');
+  ok('o sync da cripto chama os movimentos num try próprio, depois das posições', /try \{\s*mov = sincronizarMovimentos\(/.test(cr) && cr.indexOf('sincronizarMovimentos(') > cr.indexOf('_gravarObjetos(ABA_CR_PRECOS'));
+  const mv = fs.readFileSync(path.join(DIR, 'Movimentos.gs'), 'utf8');
+  ok('os movimentos só escrevem no CR_MOV e o cursor anda depois de gravar', !/_gravarObjetos\((?!ABA_CR_MOV)/.test(mv) && mv.indexOf('salvar.forEach') > mv.indexOf('_gravarObjetos(ABA_CR_MOV'));
+  ok('o início dos movimentos é o dia seguinte ao ledger do histórico', S.CR_MOV_INICIO === '2026-12-06T00:00:00Z');
+}
+
 console.log('\n' + '='.repeat(52));
 console.log('RESULTADO: ' + passes + ' passaram, ' + falhas + ' falharam');
 console.log('='.repeat(52));

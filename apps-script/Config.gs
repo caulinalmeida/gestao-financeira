@@ -196,6 +196,10 @@ var CR_VALOR_MIN_BRL  = 1;
 var ABA_CR_MOV   = 'CR_MOV';
 var COLS_CR_MOV  = ['mov_id','data','ativo','tipo','qtd','valor_brl','valor_usd','fonte','origem','ref','obs','atualizado_em'];
 var TIPOS_CR_MOV = ['APORTE','RESGATE','COMPRA','VENDA','TAXA','ENTRADA','SAIDA'];
+// Daqui para a frente (H7), o sync lê as transações das carteiras a partir
+// desta data: o dia seguinte ao fim do ledger do histórico (H6). Antes dela, o
+// que conta é o ledger. A propriedade CR_MOV_INICIO, se existir, vence.
+var CR_MOV_INICIO = '2026-12-06T00:00:00Z';
 
 // O que é pontual e não tem leitura automática: posição de LP, ativo sem
 // preço, bolsa até haver Open Finance (E3-H2). Escrita pelo APP, na tela

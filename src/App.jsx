@@ -1311,7 +1311,7 @@ function rowToCrMov(row){
  * aparece como cobertura abaixo de 100%.
  */
 function custoMedioCripto(movs){
-  const ativos={},realizadoPorAno={};
+  const ativos={},realizadoPorAno={},vendas=[],externos=[];
   let aportado=0,resgatado=0,n=0;
   [...(movs||[])].sort((a,b)=>a.data<b.data?-1:a.data>b.data?1:0).forEach(m=>{
     n++;
@@ -1321,6 +1321,7 @@ function custoMedioCripto(movs){
     if(!k) return;
     const a=ativos[k]||(ativos[k]={ativo:k,qtd:0,custo:0,realizado:0,compras:0,vendas:0});
     const q=m.qtd>0?m.qtd:0;
+    if(m.tipo==="ENTRADA"||m.tipo==="SAIDA") externos.push({data:m.data,tipo:m.tipo,ativo:k,qtd:q,valor:m.valorBrl});
     if(m.tipo==="COMPRA"||m.tipo==="ENTRADA"){
       a.qtd+=q;a.custo+=m.valorBrl||0;
       if(m.tipo==="COMPRA") a.compras++;
@@ -1328,10 +1329,13 @@ function custoMedioCripto(movs){
       const sai=Math.min(q,a.qtd),unit=a.qtd>0?a.custo/a.qtd:0;
       if(m.tipo==="VENDA"){
         a.vendas++;
+        let r=null;
         if(m.valorBrl!=null&&q>0){
-          const r=m.valorBrl*sai/q-sai*unit,ano=m.data.slice(0,4);
+          const ano=m.data.slice(0,4);
+          r=m.valorBrl*sai/q-sai*unit;
           a.realizado+=r;realizadoPorAno[ano]=(realizadoPorAno[ano]||0)+r;
         }
+        vendas.push({data:m.data,ativo:k,qtd:q,valor:m.valorBrl,custo:sai*unit,resultado:r,cobre:q>0?sai/q:0,obs:m.obs,origem:m.origem});
       }
       a.custo-=sai*unit;a.qtd-=sai;
     }else if(m.tipo==="TAXA"){
@@ -1340,7 +1344,7 @@ function custoMedioCripto(movs){
     if(a.qtd<1e-12){a.qtd=0;a.custo=0;}
   });
   Object.values(ativos).forEach(a=>{a.medio=a.qtd>0?a.custo/a.qtd:null;});
-  return{ativos,aportado,resgatado,liquido:aportado-resgatado,realizadoPorAno,n,
+  return{ativos,aportado,resgatado,liquido:aportado-resgatado,realizadoPorAno,n,vendas,externos,
     realizado:Object.values(ativos).reduce((s,a)=>s+a.realizado,0)};
 }
 
@@ -1781,7 +1785,24 @@ function viesDoMes(zonas){
  * cofrinhos pelo OF_INVEST_MOV (líquido, por caixa). A cripto entra quando os
  * movimentos dela forem lidos (H7): até lá, null.
  */
-function entrouNoAporte(sug,mov,pt,al){
+/**
+ * O que entrou e saiu da cripto no período do mês do app (E3-H7): ENTRADA e
+ * APORTE de um lado, SAIDA e RESGATE do outro, pelo valor em R$. Troca entre
+ * moedas não é dinheiro novo e fica fora. null sem nenhum movimento lido.
+ */
+function criptoNoPeriodo(movs,periodo){
+  if(!(movs||[]).length||!periodo) return null;
+  let aplicado=0,resgatado=0,n=0;
+  movs.forEach(m=>{
+    const d=String(m.data).slice(0,10);
+    if(d<periodo.ini||d>periodo.fim) return;
+    if(m.tipo==="ENTRADA"||m.tipo==="APORTE"){aplicado+=m.valorBrl||0;n++;}
+    else if(m.tipo==="SAIDA"||m.tipo==="RESGATE"){resgatado+=m.valorBrl||0;n++;}
+  });
+  return{aplicado,resgatado,n};
+}
+
+function entrouNoAporte(sug,mov,pt,al,cripto){
   const porCaixa=k=>mov?.caixas?.[normalize(k)]||{aplicado:0,resgatado:0};
   const foraK=new Set((al?.fora||[]).map(x=>normalize(x.nome)));
   return(sug?.destinos||[]).map(d=>{
@@ -1789,6 +1810,7 @@ function entrouNoAporte(sug,mov,pt,al){
     if(d.tipo==="caixa") cs=[porCaixa(d.nome)];
     else if(d.chave==="RF") cs=[...(pt?.caixas||[]).filter(x=>x.meta==null&&!foraK.has(normalize(x.nome))&&x.nome!==SEM_CAIXA)
       .map(x=>porCaixa(x.nome)),porCaixa("")];
+    else if(d.chave==="CRIPTO"&&cripto) cs=[cripto];
     // Aplicado e resgatado à parte: um resgate no período (o apartamento, em
     // dez/2026) é outro evento, e somado viraria "entrou negativo".
     const aplicado=cs?cs.reduce((s,c)=>s+c.aplicado,0):null;
@@ -4853,11 +4875,11 @@ function CardAcoes({acoes,vies,semZona}){
  * para simular) dividido pela política, com o porquê de cada destino, e a
  * conferência do que de fato entrou no mês do app.
  */
-function CardAporte({al,pt,mov,periodo,aporte,onIr,zonas}){
+function CardAporte({al,pt,mov,periodo,aporte,onIr,zonas,movCripto}){
   const [txt,setTxt]=useState("");
   const valor=txt.trim()?parseBRL(txt):(aporte?.valor||0);
   const sug=sugerirAporte(valor,al,pt,zonas);
-  const conf=entrouNoAporte(sug,mov,pt,al);
+  const conf=entrouNoAporte(sug,mov,pt,al,criptoNoPeriodo(movCripto,periodo));
   const pctDe=v=>sug.valor>0?v/sug.valor*100:0;
   const linha=(d,filho)=>(
     <div key={d.chave} className={cn("py-2",filho?"pl-5":"border-b border-gf-border-soft last:border-b-0",
@@ -4908,7 +4930,7 @@ function CardAporte({al,pt,mov,periodo,aporte,onIr,zonas}){
         </div>
         <div className="min-w-0 border-gf-border-soft max-md:border-t max-md:pt-3 md:border-l md:pl-4">
           <Rotulo>Sugerido × entrou</Rotulo>
-          <div className="mt-0.5 text-meta text-gf-text-muted">{dataCurta(periodo.ini)} a {dataCurta(periodo.fim)} · cofrinhos pelo Open Finance</div>
+          <div className="mt-0.5 text-meta text-gf-text-muted">{dataCurta(periodo.ini)} a {dataCurta(periodo.fim)} · cofrinhos pelo Open Finance · cripto pelas carteiras</div>
           <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 gap-y-1.5 text-small tabular-nums">
             <span className="text-micro font-bold tracking-wide text-gf-text-muted uppercase">Destino</span>
             <span className="text-right text-micro font-bold tracking-wide text-gf-text-muted uppercase">Sugerido</span>
@@ -4923,7 +4945,7 @@ function CardAporte({al,pt,mov,periodo,aporte,onIr,zonas}){
             ))}
           </div>
           {conf.some(c=>c.entrou==null)&&(
-            <p className="mt-2 mb-0 text-meta text-gf-text-muted">A entrada na cripto aparece quando os movimentos das carteiras forem lidos.</p>
+            <p className="mt-2 mb-0 text-meta text-gf-text-muted">A entrada na cripto aparece quando os movimentos das carteiras forem lidos (CR_MOV).</p>
           )}
           <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t border-gf-border-soft pt-2.5 text-meta text-gf-text-dim tabular-nums">
             {Object.entries(al.prioridade).filter(([,v])=>v>0).map(([k,v])=><span key={k}>PRIORIDADE {k} <b className="text-gf-text">{pctBR(v)}</b></span>)}
@@ -5041,6 +5063,83 @@ function CardCusto({res,resCx,custo,isMobile}){
         Custo médio ponderado em R$ (o método da Receita): a compra soma, a venda sai pelo médio e a taxa só reduz a quantidade.
         Transferência entre carteiras próprias é neutra. Binance pelo R$ exato; Delta e trocas na carteira por US$ × PTAX do dia.
         Cobre = quanto da quantidade de hoje o registro explica.
+      </p>
+    </div>
+  );
+}
+
+
+/**
+ * Vendas e lucro (E3-H7): cada venda (troca por outra moeda, stablecoin
+ * inclusive, ou por R$ na corretora) com o custo médio da parte vendida e o
+ * resultado, ano a ano. Embaixo, o que entrou e saiu de fora no ano.
+ */
+function CardVendas({custo,isMobile}){
+  const anoAtual=String(new Date().getFullYear());
+  const anos=[...new Set([anoAtual,...Object.keys(custo.realizadoPorAno),...custo.externos.map(e=>e.data.slice(0,4))])].sort().reverse();
+  const [ano,setAno]=useState(anoAtual);
+  const vendas=custo.vendas.filter(v=>v.data.slice(0,4)===ano).reverse();
+  const ext=custo.externos.filter(e=>e.data.slice(0,4)===ano);
+  const somaExt=t=>ext.filter(e=>e.tipo===t).reduce((s,e)=>s+(e.valor||0),0);
+  const nExt=t=>ext.filter(e=>e.tipo===t).length;
+  const COLS="grid-cols-[72px_minmax(0,1fr)_96px_88px_88px_96px]";
+  return(
+    <div className={cn(CARTAO_E2,"mt-3.5")}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="text-strong font-bold">Vendas e lucro</span>
+        <span className="text-small text-gf-text-dim tabular-nums">realizado em {ano} <b className="text-strong"><Delta v={custo.realizadoPorAno[ano]||0}/></b></span>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {anos.map(a=>(
+          <button key={a} onClick={()=>setAno(a)}
+            className={cn("gf-btn rounded-lg border px-2.5 py-1 text-small tabular-nums",
+              a===ano?"border-gf-teal-600 bg-gf-teal-50 text-gf-text":"border-gf-border-soft text-gf-text-dim hover:border-gf-border")}>
+            {a} <Delta v={custo.realizadoPorAno[a]||0} className="text-meta"/>
+          </button>
+        ))}
+      </div>
+      {!vendas.length?(
+        <p className="mt-3 mb-0 text-small text-gf-text-muted">Nenhuma venda em {ano}.</p>
+      ):(
+        <>
+          {!isMobile&&(
+            <div className={cn("mt-3 grid gap-x-2 border-b border-gf-border py-1.5 text-micro font-bold tracking-[0.05em] text-gf-text-muted uppercase",COLS)}>
+              <span>Data</span><span>Ativo</span><span className="text-right">Recebido</span><span className="text-right">Custo</span>
+              <span className="text-right">Resultado</span><span className="text-right">Qtd</span>
+            </div>
+          )}
+          {vendas.map((v,i)=>isMobile?(
+            <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-gf-border-soft py-2.5 last:border-b-0">
+              <span className="text-strong font-bold">{v.ativo} <span className="text-meta font-normal text-gf-text-muted">{dataCurta(v.data.slice(0,10))}</span></span>
+              <span className="text-right text-strong font-bold tabular-nums"><Delta v={v.resultado}/></span>
+              <span className="col-span-2 truncate text-meta text-gf-text-dim tabular-nums">
+                {fmtQtd(v.qtd)} · recebido {v.valor==null?"—":fmtBRL0(v.valor)} · custo {fmtBRL0(v.custo)}{v.obs&&` · ${v.obs}`}
+              </span>
+            </div>
+          ):(
+            <div key={i} className={cn("grid items-center gap-x-2 border-b border-gf-border-soft py-2 text-small tabular-nums last:border-b-0",COLS)}>
+              <span className="text-gf-text-dim">{dataCurta(v.data.slice(0,10))}</span>
+              <span className="min-w-0">
+                <b className="text-body">{v.ativo}</b>
+                <span className="block truncate text-meta text-gf-text-muted">{[v.obs,v.cobre<0.995&&`custo de ${Math.round(v.cobre*100)}% da quantidade`].filter(Boolean).join(" · ")}</span>
+              </span>
+              <span className="text-right">{v.valor==null?"—":fmtBRL0(v.valor)}</span>
+              <span className="text-right text-gf-text-dim">{fmtBRL0(v.custo)}</span>
+              <Delta v={v.resultado} className="text-right font-semibold"/>
+              <span className="text-right text-gf-text-dim">{fmtQtd(v.qtd)}</span>
+            </div>
+          ))}
+        </>
+      )}
+      {ext.length>0&&(
+        <p className="mt-3 mb-0 text-small text-gf-text-dim tabular-nums">
+          De fora em {ano}: entrou {fmtBRL0(somaExt("ENTRADA"))} ({nExt("ENTRADA")}) · saiu {fmtBRL0(somaExt("SAIDA"))} ({nExt("SAIDA")}), pelo valor de mercado do dia.
+        </p>
+      )}
+      <p className="mt-3 mb-0 text-meta text-gf-text-muted">
+        Venda = troca por outra moeda (stablecoin inclusive) ou por R$ na corretora. Resultado = recebido − custo médio da parte vendida.
+        Daqui para a frente, o sync lê as carteiras: troca vira venda + compra, o que chega de fora entra pelo valor de mercado, e a transferência entre carteiras próprias é neutra.
+        Recompensa de stake líquido (JitoSOL) não gera transação: aparece no preço do token.
       </p>
     </div>
   );
@@ -5267,7 +5366,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
 
       <Capitulo id="inv-4" n={4} titulo="Ações e aporte" sub="a política aplicada às posições e ao aporte · PRIORIDADE → rebalanceamento → inclinação → PISO">
         <CardAcoes acoes={acoes} vies={vies} semZona={semZona}/>
-        <div className="mt-3.5"><CardAporte al={al} pt={pt} mov={r.mov} periodo={r.periodo} aporte={aporte} onIr={onIr} zonas={zonas}/></div>
+        <div className="mt-3.5"><CardAporte al={al} pt={pt} mov={r.mov} periodo={r.periodo} aporte={aporte} onIr={onIr} zonas={zonas} movCripto={mov}/></div>
       </Capitulo>
 
       <Capitulo id="inv-5" n={5} titulo="Posições" sub="por caixa e por ativo · custo médio em R$ e resultado">
@@ -5343,6 +5442,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
           </div>
         </div>
         <CardCusto res={res} resCx={resCx} custo={custo} isMobile={isMobile}/>
+        {custo.n>0&&<CardVendas custo={custo} isMobile={isMobile}/>}
       </Capitulo>
     </div>
   );
