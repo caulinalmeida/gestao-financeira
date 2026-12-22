@@ -47,7 +47,7 @@ história.**
 |---|---|---|
 | H0 | Mockup do hub, sondagem das fontes e setup das chaves | ✅ 22/12: as 7 fontes respondem e o mockup v3 foi aprovado |
 | H1 | Carteiras e saldos (Cadastros › Carteiras, `Cripto.gs`) | ✅ 22/12: publicada e validada (cadastro pelo formulário, leitura e totais por caixa) |
-| H2 | O hub do patrimônio (total, classes, variação, saúde, manual) | — |
+| H2 | O hub do patrimônio (total, classes, variação, saúde, manual) | 🔄 Pronta no modo local, aguardando o teste e o OK |
 | H3 | A política de alocação (`ALOC`, `BANDA`, `PRIORIDADE` e `PISO` na aba `METAS`) | — |
 | H4 | "Onde coloco este aporte" (`sugerirAporte`) | — |
 | H5 | Leituras de mercado e "o que fazer hoje" (`Mercado.gs`) | — |

@@ -17,7 +17,7 @@ App web de controle financeiro doméstico para duas pessoas (Caulin e Luanna) qu
 - **Tailwind v4 + shadcn/ui** (componentes vendorizados em `src/components/ui/`, JSX puro)
 - A UI está **em migração**: tela migrada usa Tailwind, tela não migrada usa inline style. Os dois convivem de propósito e leem a **mesma paleta** — ver "Estilo visual"
 - Sem roteador — navegação por state (`tela`, `cadVista`, `mesRef`)
-- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?), **Investimentos** (como está a reserva? Por enquanto só o cartão da reserva; o resto dos investimentos entra ali depois) e **Cadastros** (plano, categorias e dicionário, pessoas, caixas, carteiras, cartões, conexão). Barra lateral no desktop, barra de baixo com as seis primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
+- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?), **Investimentos** (como está o patrimônio? O hub do E3: patrimônio por classe, risco e posições; mercado e aporte entram nas próximas histórias) e **Cadastros** (plano, categorias e dicionário, pessoas, caixas, carteiras, cartões, conexão). Barra lateral no desktop, barra de baixo com as seis primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
 
 ## Estrutura de arquivos
 
@@ -80,7 +80,7 @@ O app faz `clear + append` total do que é dele; o Apps Script faz o mesmo do qu
 
 | Aba | Escritor |
 |---|---|
-| `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS`, `CRIPTO_CARTEIRAS` | **o app** |
+| `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS`, `CRIPTO_CARTEIRAS`, `PATRIMONIO_MANUAL` | **o app** |
 | `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV`, `CR_POSICOES`, `CR_PRECOS`, `CR_HIST` | **o Apps Script** |
 
 Exceção controlada e única: a chave `pedido_sync` em `OF_STATUS` é escrita pelo app (botão "Atualizar agora") e lida/limpa pelo Apps Script.
@@ -354,6 +354,12 @@ data | endereco | chain | token | simbolo | qtd | valor_brl | atualizado_em
 `token` é o mint (Solana), o contrato em minúsculas (EVM) ou `nativo`. `qtd` e `preco_usd` vão como **texto
 em notação JS** (`2.09e-8`): o formato numérico da planilha zeraria o preço de um token de centavo.
 
+**PATRIMONIO_MANUAL** (o que é pontual e não tem leitura automática: LP, ativo sem preço, bolsa sem Open Finance)
+```
+descricao | classe | caixa | valor | atualizado | obs
+```
+`classe` é `RF`, `CRIPTO`, `BOLSA` ou `OUTRO`. `atualizado` é a data (texto) em que o valor foi digitado: número à mão envelhece.
+
 **PESSOAS** (terceiros que usam o cartão) — uma coluna: `nome`
 
 **CHECKLIST_PAGO** (o que já foi marcado como pago)
@@ -421,6 +427,18 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
   **23h** (`criptoDiario`), que fixa a foto de fim de dia do `CR_HIST`. `cripto_sync` entra na `marcaDoSync`, então o
   app relê `CR_POSICOES` sem F5.
 - Nome de token é texto do autor do token (o spam põe link nele): sai como texto curto, nunca como link.
+
+### O hub do patrimônio (E3-H2)
+- **`patrimonioDe()`** junta por **nome de caixa** os CDBs (`caixasDe`), as carteiras ativas (`carteirasCripto`) e o
+  `PATRIMONIO_MANUAL`. Uma caixa mistura classes. A **classe Reserva** é a renda fixa das caixas que têm META
+  (`metaDaCaixa`): nenhum nome de caixa no código. CDB sem caixa vira "Sem caixa", que nunca tem meta.
+- **A meta vale pelo mês do app** (`metasVigentes(metas, mesRef)`): em dez/2026 a reserva aparece "sem meta" porque a
+  META RESERVA começa em janeiro. É o mesmo critério do Plano.
+- **Variação só de preço** (`variacaoCripto`): a quantidade de HOJE contra o preço em R$ do `CR_PRECOS` de N dias
+  atrás (o último dia gravado até lá). Aporte e resgate não entram. Sem histórico tão antigo, a janela fica "—": o
+  `CR_PRECOS` começou em 22/12/2026.
+- Estrutura do mockup v3 aprovado: KPIs que levam às seções, e seções numeradas (Patrimônio, Risco, Posições) com
+  uma linha técnica cada. Mercado (H5) e o aporte (H4) entram como seções novas; os alertas (H8) ficam em Cadastros.
 
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms
@@ -640,7 +658,6 @@ tetos pelo uso e vai pontuando o que aparecer: isso vira lote pequeno de ajustes
 - Cripto (fora do E1): o histórico de preço médio
 - Recorrentes: a mesma loja com dois textos (`SUPERMERCADOS BERGAMINSAO` e `SUPERMERCADO BERGAMINISAO`) vira dois recorrentes. Uma chave mais tolerante (sem plural, sem cidade colada) juntaria
 - Plano no celular: com o rearranjo das colunas, as categorias vêm depois do mês a mês; antes vinham antes
-- Investimentos: a tela tem só a reserva; o resto (outras aplicações, cripto) entra ali (E3)
 
 ## Como rodar localmente
 

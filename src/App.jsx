@@ -1144,6 +1144,143 @@ function carteirasCripto(carteiras,posicoes,ajustes){
     total:lista.filter(c=>c.ativa).reduce((s,c)=>s+c.total,0)};
 }
 
+// CR_PRECOS: data | chain | token | simbolo | preco_usd | preco_brl | fonte | atualizado_em
+function rowToCrPreco(row){
+  const n=Number(String(row[5]??"").trim());
+  return{data:String(row[0]||"").slice(0,10),chain:row[1]||"",token:row[2]||"",
+    chave:chaveToken(row[1],row[2]),simbolo:row[3]||"",precoBrl:isFinite(n)?n:0};
+}
+// CR_HIST: data | endereco | chain | token | simbolo | qtd | valor_brl | atualizado_em
+function rowToCrHist(row){
+  return{data:String(row[0]||"").slice(0,10),endereco:String(row[1]||"").trim(),
+    chave:chaveToken(row[2],row[3]),simbolo:row[4]||"",valorBrl:parseBRL(row[6])};
+}
+
+/** "AAAA-MM-DD" menos N dias, em UTC (a data é só calendário, sem hora). */
+function diaMenos(iso,dias){
+  const d=new Date(String(iso).slice(0,10)+"T00:00:00Z");
+  if(isNaN(d)) return "";
+  d.setUTCDate(d.getUTCDate()-dias);
+  return d.toISOString().slice(0,10);
+}
+
+/**
+ * Quanto as posições de HOJE ganharam ou perderam em N dias, só pelo preço:
+ * a quantidade é a de agora, comparada com o preço em R$ do CR_PRECOS de N
+ * dias atrás (o último dia gravado até lá). Aporte e resgate não entram, que é
+ * a pergunta ("valorizou ou desvalorizou?"). O preço em R$ já carrega o câmbio.
+ *
+ * null se nenhuma posição tem preço tão antigo (o histórico é nosso e começa
+ * no primeiro sync). `completo` diz se todas tinham.
+ */
+function variacaoCripto(posicoes,precos,dias){
+  const porChave={};
+  let hoje="";
+  (precos||[]).forEach(p=>{
+    if(!(p.precoBrl>0)||!p.data) return;
+    (porChave[p.chave]=porChave[p.chave]||[]).push(p);
+    if(p.data>hoje) hoje=p.data;
+  });
+  if(!hoje) return null;
+  const alvo=diaMenos(hoje,dias);
+  let delta=0,base=0,n=0,faltou=0;
+  (posicoes||[]).forEach(p=>{
+    const ant=(porChave[p.chave]||[]).filter(x=>x.data<=alvo)
+      .reduce((m,x)=>!m||x.data>m.data?x:m,null);
+    if(!ant||!(p.qtd>0)||p.valorBrl==null){faltou++;return;}
+    const antes=p.qtd*ant.precoBrl;
+    delta+=p.valorBrl-antes;base+=antes;n++;
+  });
+  if(!n) return null;
+  return{delta,pct:base>0?delta/base*100:null,dias,completo:faltou===0};
+}
+
+/** O valor da cripto por dia (CR_HIST), só das carteiras ativas e sem token ignorado. */
+function serieCriptoDiaria(hist,carteiras,ajustes){
+  const ativas=new Set((carteiras||[]).filter(c=>c.ativa).map(c=>c.endereco));
+  const dias={};
+  (hist||[]).forEach(h=>{
+    if(!h.data||!ativas.has(h.endereco)||tokenIgnorado(h.chave,ajustes)) return;
+    dias[h.data]=(dias[h.data]||0)+h.valorBrl;
+  });
+  return Object.keys(dias).sort().map(d=>({data:d,v:dias[d]}));
+}
+
+/** As posições que contam (carteira ativa, avaliada) somadas por ativo, maior primeiro. */
+function ativosCripto(cr){
+  const mapa={};
+  (cr.carteiras||[]).filter(c=>c.ativa).forEach(c=>c.avaliadas.forEach(p=>{
+    const k=String(p.simbolo).toUpperCase();
+    const a=mapa[k]||(mapa[k]={simbolo:p.simbolo,qtd:0,valor:0,posicoes:[],chains:new Set(),caixas:new Set()});
+    a.qtd+=p.qtd;a.valor+=p.valorBrl;a.posicoes.push(p);a.chains.add(p.chain);
+    if(c.caixa) a.caixas.add(c.caixa);
+  }));
+  return Object.values(mapa).map(a=>({...a,peso:cr.total>0?a.valor/cr.total*100:0,
+    chains:[...a.chains],caixas:[...a.caixas]})).sort((a,b)=>b.valor-a.valor);
+}
+
+// ── Patrimônio (E3-H2) ────────────────────────────────────────────────────────
+// As classes do patrimônio e as suas cores: o quarteto do mockup aprovado
+// (validador de paleta, dark, superfície #171A20, todos os pares), mais cinza
+// para o que não é classe nenhuma. "Reserva" não é lançada: é a renda fixa das
+// caixas que têm META (metaDaCaixa). Nenhum nome de caixa no código.
+const CLASSES_PATRIMONIO={
+  RESERVA:{nome:"Reserva",cor:"#338ced"},RF:{nome:"Renda fixa",cor:"#00a888"},
+  CRIPTO:{nome:"Cripto",cor:"#d28e05"},BOLSA:{nome:"Bolsa",cor:"#e76624"},OUTRO:{nome:"Outros",cor:"#666E7D"},
+};
+const CLASSES_MANUAL=["RF","CRIPTO","BOLSA","OUTRO"];
+const SEM_CAIXA="Sem caixa";
+
+// PATRIMONIO_MANUAL: descricao | classe | caixa | valor | atualizado | obs
+function rowToPatManual(row){
+  const cl=String(row[1]||"").trim().toUpperCase();
+  return{id:uid(),descricao:String(row[0]||"").trim(),classe:CLASSES_MANUAL.includes(cl)?cl:"OUTRO",
+    caixa:String(row[2]||"").trim(),valor:parseBRL(row[3]),atualizado:String(row[4]||"").trim().slice(0,10),
+    obs:String(row[5]||"").trim()};
+}
+function patManualToRow(m){
+  return[m.descricao||"",m.classe||"OUTRO",m.caixa||"",String(Number(m.valor)||0),m.atualizado||"",m.obs||""];
+}
+
+/**
+ * O patrimônio inteiro, por caixa e por classe. Cada caixa junta o que tiver
+ * o nome dela: CDBs (caixasDe), carteiras ativas (carteirasCripto) e o que foi
+ * lançado à mão. Uma caixa mistura classes (decisão de 22/12).
+ *
+ * A meta de uma caixa vale contra o total dela, e a renda fixa de caixa com
+ * meta é a classe Reserva: hoje só a meta RESERVA existe, e ela é da caixa
+ * Reserva. CDB sem caixa entra como "Sem caixa", que nunca tem meta.
+ */
+function patrimonioDe(rf,cr,manual,metasVig){
+  const caixas={};
+  const cx=nome=>{
+    const n=String(nome||"").trim()||SEM_CAIXA, k=normalize(n);
+    return caixas[k]||(caixas[k]={chave:k,nome:n,rf:0,cripto:0,bolsa:0,outro:0,aplicacoes:0,carteiras:0,manuais:0});
+  };
+  (rf?.caixas||[]).forEach(c=>{const x=cx(c.nome);x.rf+=c.saldo;x.aplicacoes+=c.cdbs.length;});
+  if(rf?.totalSemCaixa>0){const x=cx("");x.rf+=rf.totalSemCaixa;x.aplicacoes+=rf.semCaixa.length;}
+  (cr?.carteiras||[]).filter(c=>c.ativa).forEach(c=>{const x=cx(c.caixa);x.cripto+=c.total;x.carteiras++;});
+  (manual||[]).forEach(m=>{
+    if(!(m.valor>0)) return;
+    const x=cx(m.caixa);
+    x[{RF:"rf",CRIPTO:"cripto",BOLSA:"bolsa"}[m.classe]||"outro"]+=m.valor;x.manuais++;
+  });
+  const cls={RESERVA:0,RF:0,CRIPTO:0,BOLSA:0,OUTRO:0};
+  const lista=Object.values(caixas).map(x=>{
+    const total=x.rf+x.cripto+x.bolsa+x.outro;
+    const meta=x.nome===SEM_CAIXA?null:metaDaCaixa(x.nome,metasVig);
+    return{...x,total,meta,pct:meta?total/meta*100:null,falta:meta?Math.max(0,meta-total):null};
+  }).filter(x=>x.total>0.005);
+  lista.forEach(x=>{
+    if(x.meta!=null) cls.RESERVA+=x.rf; else cls.RF+=x.rf;
+    cls.CRIPTO+=x.cripto;cls.BOLSA+=x.bolsa;cls.OUTRO+=x.outro;
+  });
+  lista.sort((a,b)=>(b.meta!=null)-(a.meta!=null)||(a.nome===SEM_CAIXA)-(b.nome===SEM_CAIXA)||b.total-a.total);
+  const total=lista.reduce((s,x)=>s+x.total,0);
+  return{total,caixas:lista,
+    classes:Object.entries(CLASSES_PATRIMONIO).map(([k,c])=>({k,...c,valor:cls[k],pct:total>0?cls[k]/total*100:0}))};
+}
+
 /**
  * Tudo o que pede atenção no mês, num lugar só. Antes estava espalhado: linha
  * âmbar no meio da fatura, aviso na barra do Open Finance, cartão sem dono no
@@ -1754,7 +1891,7 @@ const SECOES=[
   {id:"lanc",  l:"Lançamentos", curto:"Lançam.", q:"Para onde foi o dinheiro?", Icon:List},
   {id:"plano", l:"Plano",       curto:"Plano",   q:"Estou dentro do plano?",    Icon:Target},
   {id:"futuro",l:"Futuro",      curto:"Futuro",  q:"O que vem pela frente?",    Icon:TrendingUp},
-  {id:"invest",l:"Investimentos",curto:"Invest.", q:"Como está a reserva?",      Icon:PiggyBank},
+  {id:"invest",l:"Investimentos",curto:"Invest.", q:"Como está o patrimônio?",   Icon:PiggyBank},
 ];
 const CADASTROS={id:"cad",l:"Cadastros",q:"Plano, categorias, caixas, carteiras e cartões",Icon:SlidersHorizontal};
 const secaoDe=id=>SECOES.find(s=>s.id===id)||CADASTROS;
@@ -3852,6 +3989,377 @@ function CadCarteiras({carteiras,posicoes,ajustes,status,nomesCaixas,onCarteiras
   );
 }
 
+/** Seção numerada do hub: número, título e a linha técnica do que ela mede. */
+function Capitulo({id,n,titulo,sub,children}){
+  return(
+    <section id={id} className="mt-6 scroll-mt-16 first:mt-0">
+      <div className="mb-2.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <span className="text-meta font-extrabold text-gf-text-muted">{n}</span>
+        <span className="text-lead font-bold">{titulo}</span>
+        <span className="text-small text-gf-text-dim">{sub}</span>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** "+R$ 120" / "−R$ 80", com a cor do sinal. */
+function Delta({v,className}){
+  if(v==null) return <span className={cn("text-gf-text-muted",className)}>—</span>;
+  const cor=v>0.5?"text-gf-green-600":v<-0.5?"text-gf-red-600":"text-gf-text-dim";
+  return <span className={cn(cor,className)}>{v>0.5?"+":""}{fmtBRL0(v)}</span>;
+}
+function DeltaPct({v,className}){
+  if(v==null) return <span className={cn("text-gf-text-muted",className)}>—</span>;
+  const cor=v>0.05?"text-gf-green-600":v<-0.05?"text-gf-red-600":"text-gf-text-dim";
+  return <span className={cn(cor,className)}>{v>0.05?"+":""}{pctBR(v)}</span>;
+}
+
+/** Linha chave → valor dos cartões técnicos. */
+function KV({itens}){
+  return(
+    <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-small tabular-nums">
+      {itens.filter(Boolean).map(([k,v],i)=>(
+        <div key={i} className="contents">
+          <span className="min-w-0 text-gf-text-dim">{k}</span>
+          <span className="text-right font-semibold">{v}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Selo({tom,children}){
+  const t={ok:"bg-gf-green-50 text-gf-green-600",warn:"bg-gf-amber-50 text-gf-amber-600",
+    bad:"bg-gf-red-50 text-gf-red-600",info:"border border-gf-border bg-gf-surface-alt text-gf-text-dim"}[tom||"info"];
+  return <span className={cn("inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-meta font-bold whitespace-nowrap",t)}>{children}</span>;
+}
+
+/**
+ * A cripto dia a dia: uma linha só, sem texto dentro do SVG (o viewBox estica
+ * com a coluna e esticaria as letras junto). Rótulos ficam no HTML.
+ */
+function LinhaDiaria({serie,cor}){
+  const n=serie.length;
+  const vs=serie.map(p=>p.v),min=Math.min(...vs),max=Math.max(...vs),amp=Math.max(1,max-min);
+  const pts=serie.map((p,i)=>`${n===1?50:i/(n-1)*100},${36-(p.v-min)/amp*32}`).join(" ");
+  return(
+    <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="block h-16 w-full" role="img"
+      aria-label="Valor da cripto por dia">
+      <polyline points={pts} fill="none" stroke={cor} strokeWidth="2" vectorEffect="non-scaling-stroke"/>
+    </svg>
+  );
+}
+
+/**
+ * Investimentos (E3-H2): o hub do patrimônio. Estrutura do mockup v3 aprovado:
+ * KPIs no topo, cada um levando à sua seção, e seções numeradas que usam o
+ * resultado da anterior. Tom de dashboard técnico. Mercado (H5) e o aporte
+ * (H4) entram como seções novas; os alertas (H8) ficam em Cadastros.
+ */
+function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,manual,onManual,status,onIr,isMobile}){
+  const st=status||{};
+  const posicoes=cr.carteiras.filter(c=>c.ativa).flatMap(c=>c.avaliadas);
+  const v1=variacaoCripto(posicoes,precos,1),v7=variacaoCripto(posicoes,precos,7),v30=variacaoCripto(posicoes,precos,30);
+  const vKpi=v30||v7||v1;
+  const ativos=ativosCripto(cr);
+  const serie=serieCriptoDiaria(hist,carteiras,ajustes);
+  const evolRF=r.evolucao.map(m=>({mes:m.mes,v:m.total}));
+  const princ=pt.caixas.find(c=>c.meta!=null)||null;
+  const cripto=pt.classes.find(c=>c.k==="CRIPTO").valor;
+  const pctCripto=pt.total>0?cripto/pt.total*100:0;
+  const semValor=cr.carteiras.filter(c=>c.ativa).reduce((s,c)=>s+c.semValor.length,0);
+  const ignoradas=cr.carteiras.filter(c=>c.ativa).reduce((s,c)=>s+c.ignoradas.length,0);
+  const ativas=cr.carteiras.filter(c=>c.ativa).length;
+  const top=ativos[0];
+  const teveResgate=r.mov.resgatado>0.005;
+  const ir=id=>document.getElementById(id)?.scrollIntoView({behavior:"smooth",block:"start"});
+  const quando=v=>v?tempoRelativo(v):"nunca";
+
+  const kpis=[
+    {id:"inv-1",n:1,k:"Patrimônio",v:fmtBRL0(pt.total),
+      d:vKpi?<>cripto {vKpi.dias}d <Delta v={vKpi.delta}/> (<DeltaPct v={vKpi.pct}/>)</>:"variação: a série começa no primeiro sync"},
+    {id:"inv-2",n:2,k:princ?princ.nome:"Reserva",v:princ?pctBR(princ.pct):"sem meta",
+      d:princ?`${fmtBRL0(princ.total)} de ${fmtBRL0(princ.meta)}`:"cadastre a META da caixa"},
+    {id:"inv-2",n:2,k:"Concentração",v:`${pctBR(pctCripto)} cripto`,
+      d:top?`maior ativo: ${top.simbolo} ${pctBR(top.peso)} da cripto`:"sem cripto"},
+    {id:"inv-3",n:3,k:"Posições",v:`${pt.caixas.length} ${pt.caixas.length===1?"caixa":"caixas"}`,
+      d:`${ativos.length} ${ativos.length===1?"ativo":"ativos"} cripto · ${ativas} ${ativas===1?"carteira":"carteiras"}`},
+  ];
+
+  return(
+    <div className="flex flex-col">
+      <div className="mb-3 text-meta text-gf-text-muted">
+        Carteiras e preços: {quando(st.cripto_sync)} · Cofrinhos: {quando(st.invest_sync)}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4 md:gap-3.5">
+        {kpis.map((k,i)=>(
+          <button key={i} onClick={()=>ir(k.id)}
+            className="gf-btn flex min-w-0 flex-col gap-0.5 rounded-xl border border-gf-border-soft bg-gf-surface px-3.5 py-3 text-left hover:border-gf-border">
+            <span className="flex items-center gap-1.5 text-micro font-bold tracking-[0.07em] text-gf-text-muted uppercase">
+              <span className="font-extrabold">{k.n}</span><span className="truncate">{k.k}</span>
+            </span>
+            <span className="truncate text-lead font-bold tabular-nums md:text-title">{k.v}</span>
+            <span className="text-meta text-gf-text-dim tabular-nums">{k.d}</span>
+          </button>
+        ))}
+      </div>
+
+      <Capitulo id="inv-1" n={1} titulo="Patrimônio" sub="por classe · variação só de preço (aporte e resgate não entram)">
+        <div className={CARTAO_E2}>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-title font-bold tabular-nums">{fmtBRL0(pt.total)}</span>
+                <span className="text-small text-gf-text-dim">no total</span>
+              </div>
+              <div className="my-2.5 flex h-4 gap-0.5 overflow-hidden rounded-md">
+                {pt.classes.filter(c=>c.valor>0).map(c=>(
+                  <span key={c.k} className="block h-full min-w-[3px]" style={{flex:c.valor,background:c.cor}} title={`${c.nome}: ${fmtBRL(c.valor)}`}/>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                {pt.classes.filter(c=>c.valor>0||c.k!=="OUTRO").map(c=>(
+                  <span key={c.k} className="inline-flex items-center gap-1.5 text-small text-gf-text-dim tabular-nums">
+                    <PontoCor cor={c.cor}/>{c.nome} <b className="text-body text-gf-text">{c.valor>0?fmtBRL0(c.valor):"—"}</b>
+                    {c.valor>0&&pctBR(c.pct)}
+                  </span>
+                ))}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {[["1d",v1],["7d",v7],["30d",v30]].map(([l,v])=>(
+                  <span key={l} className="rounded-lg bg-gf-surface-alt px-2.5 py-1.5 text-small text-gf-text-dim tabular-nums">
+                    cripto {l} <b className="text-strong"><Delta v={v?.delta}/></b>
+                    {v&&<span className="text-meta"> <DeltaPct v={v.pct}/></span>}
+                  </span>
+                ))}
+                <span className="rounded-lg bg-gf-surface-alt px-2.5 py-1.5 text-small text-gf-text-dim">renda fixa: rende todo dia, não oscila</span>
+              </div>
+              {!(v1&&v7&&v30)&&(
+                <p className="mt-1.5 mb-0 text-meta text-gf-text-muted">
+                  O preço de cada dia é gravado desde {precos.length?dataCurta(precos.reduce((m,p)=>!m||p.data<m?p.data:m,"")):"o primeiro sync"}:
+                  cada janela aparece quando o histórico a alcança.
+                </p>
+              )}
+            </div>
+            <div className="min-w-0 border-gf-border-soft max-md:border-t max-md:pt-3 md:border-l md:pl-4">
+              <Rotulo>Evolução</Rotulo>
+              <div className="mt-2 text-meta text-gf-text-dim">Cripto por dia</div>
+              {serie.length>=2?(
+                <>
+                  <LinhaDiaria serie={serie.slice(-90)} cor={CLASSES_PATRIMONIO.CRIPTO.cor}/>
+                  <div className="flex justify-between text-meta text-gf-text-muted tabular-nums">
+                    <span>{dataCurta(serie[Math.max(0,serie.length-90)].data)}</span>
+                    <span className="text-gf-text">{fmtBRL0(serie[serie.length-1].v)}</span>
+                  </div>
+                </>
+              ):(
+                <p className="mt-1 mb-0 text-small text-gf-text-muted">
+                  {serie.length?`Um ponto só (${dataCurta(serie[0].data)}, ${fmtBRL0(serie[0].v)}): a linha aparece a partir do segundo dia.`
+                    :"Sem foto diária ainda: ela é gravada a cada sync e às 23h."}
+                </p>
+              )}
+              <div className="mt-3 text-meta text-gf-text-dim">Cofrinhos no fim de cada mês</div>
+              {evolRF.length?<SerieSaldo pontos={evolRF.slice(-12)} cor={CLASSES_PATRIMONIO.RF.cor}/>
+                :<p className="mt-1 mb-0 text-small text-gf-text-muted">Sem histórico ainda.</p>}
+            </div>
+          </div>
+        </div>
+      </Capitulo>
+
+      <Capitulo id="inv-2" n={2} titulo="Risco" sub="liquidez de emergência, concentração e leitura das carteiras">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+          <div className={cn(CARTAO_E2,"flex flex-col")}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-strong font-bold">{princ?princ.nome:"Reserva"}</span>
+              {princ&&<Selo tom={princ.pct>=100?"ok":princ.pct>=50?"warn":"bad"}>{pctBR(princ.pct)} da META</Selo>}
+            </div>
+            {princ?(
+              <>
+                <div className="mt-1 text-title font-bold tabular-nums">{fmtBRL0(princ.total)}</div>
+                <KV itens={[["META "+princ.nome.toUpperCase(),fmtBRL0(princ.meta)],["Falta",princ.falta>0?fmtBRL0(princ.falta):"meta batida"],
+                  [teveResgate?"Entrou no mês, líquido":"Aplicado no mês",
+                    <>{fmtBRL0(teveResgate?r.mov.liquido:r.mov.aplicado)}{r.aportePlanejado!=null&&<span className="font-normal text-gf-text-dim"> / {fmtBRL0(r.aportePlanejado)}</span>}</>]]}/>
+                <div className="flex-1"/>
+                <div className="mt-3"><Trilho pct={princ.pct} cor={CLASSES_PATRIMONIO.RESERVA.cor} alto/></div>
+                <div className="mt-1 text-meta text-gf-text-muted">{dataCurta(r.periodo.ini)} a {dataCurta(r.periodo.fim)}: o mês do app, do vencimento ao vencimento</div>
+              </>
+            ):(
+              <p className="mt-2 mb-0 text-small text-gf-text-dim">
+                {r.metaReserva!=null?"A META RESERVA vale para a caixa chamada Reserva, e nenhuma tem esse nome ainda."
+                  :"Sem META de reserva cadastrada para este mês (Cadastros › Plano)."}
+              </p>
+            )}
+          </div>
+
+          <div className={cn(CARTAO_E2,"flex flex-col")}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-strong font-bold">Concentração</span>
+              <Selo>sem ALOC cadastrada</Selo>
+            </div>
+            <div className="mt-1 text-title font-bold tabular-nums">{pctBR(pctCripto)} <span className="text-lead font-semibold text-gf-text-dim">cripto</span></div>
+            <KV itens={[
+              top&&["Maior ativo",`${top.simbolo} ${pctBR(top.peso)} da cripto`],
+              ativos.length>1&&["3 maiores",`${pctBR(ativos.slice(0,3).reduce((s,a)=>s+a.peso,0))} da cripto`],
+              ["Estresse: cripto −50%",<span key="e" className="text-gf-red-600">{fmtBRL0(-cripto/2)} ({pctBR(pt.total>0?-cripto/2/pt.total*100:0)})</span>],
+            ]}/>
+            <div className="flex-1"/>
+            <p className="mt-3 mb-0 text-meta text-gf-text-muted">A banda (alvo ± tolerância por classe) entra com a política de alocação, em Cadastros › Plano.</p>
+          </div>
+
+          <div className={cn(CARTAO_E2,"flex flex-col")}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-strong font-bold">Carteiras</span>
+              {st.cripto_erro?<Selo tom="warn">erro na leitura</Selo>:<Selo tom={ativas?"ok":"info"}>{ativas?"lidas":"nenhuma"}</Selo>}
+            </div>
+            <div className="mt-1 text-title font-bold tabular-nums">{ativas} <span className="text-lead font-semibold text-gf-text-dim">{ativas===1?"endereço":"endereços"}</span></div>
+            <KV itens={[["Última leitura",quando(st.cripto_sync)],["Tokens sem valor",`${semValor} (não somam)`],
+              ["Ignorados por você",String(ignoradas)]]}/>
+            {st.cripto_erro&&<p className="mt-2 mb-0 text-meta break-words text-gf-amber-600">{st.cripto_erro}</p>}
+            <div className="flex-1"/>
+            <button onClick={()=>onIr("carteiras")} className="gf-btn mt-3 inline-flex items-center gap-0.5 self-start text-small text-gf-teal-600">
+              Carteiras<ChevronRight className="size-3.5"/>
+            </button>
+          </div>
+        </div>
+      </Capitulo>
+
+      <Capitulo id="inv-3" n={3} titulo="Posições" sub="por caixa e por ativo">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+          <div className={cn(CARTAO_E2,"flex flex-col")}>
+            <Rotulo>Caixas</Rotulo>
+            <div className="mt-1">
+              {pt.caixas.map(c=>{
+                const partes=[c.rf>0&&`RF ${fmtBRL0(c.rf)}`,c.cripto>0&&`cripto ${fmtBRL0(c.cripto)}`,
+                  c.bolsa>0&&`bolsa ${fmtBRL0(c.bolsa)}`,c.outro>0&&`outros ${fmtBRL0(c.outro)}`].filter(Boolean);
+                const de=[c.aplicacoes&&`${c.aplicacoes} ${c.aplicacoes===1?"aplicação":"aplicações"}`,
+                  c.carteiras&&`${c.carteiras} ${c.carteiras===1?"carteira":"carteiras"}`,c.manuais&&`${c.manuais} à mão`].filter(Boolean);
+                return(
+                  <div key={c.chave} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 border-b border-gf-border-soft py-2.5 last:border-b-0">
+                    <span className="flex min-w-0 items-center gap-1.5 text-strong font-bold">
+                      {c.nome===SEM_CAIXA&&<TriangleAlert className="size-3.5 shrink-0 text-gf-amber-600" aria-label="sem caixa"/>}
+                      <span className="truncate">{c.nome}</span>
+                    </span>
+                    <span className="text-right text-strong font-bold tabular-nums">{fmtBRL0(c.total)}</span>
+                    <span className="col-span-2 text-small text-gf-text-dim tabular-nums">
+                      {[partes.join(" + "),de.join(", "),c.meta!=null&&`${pctBR(c.pct)} da META`].filter(Boolean).join(" · ")}
+                    </span>
+                    {c.nome===SEM_CAIXA&&c.aplicacoes>0&&(
+                      <button onClick={()=>onIr("caixas")} className="gf-btn col-span-2 justify-self-start text-small text-gf-amber-600">
+                        Dizer de qual caixa é cada aplicação ›
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex-1"/>
+            <PatrimonioManual itens={manual} onItens={onManual} caixas={pt.caixas.map(c=>c.nome).filter(n=>n!==SEM_CAIXA)} isMobile={isMobile}/>
+          </div>
+
+          <div className={cn(CARTAO_E2,"flex flex-col")}>
+            <Rotulo>Cripto por ativo</Rotulo>
+            {ativos.length===0&&<p className="mt-2 mb-0 text-small text-gf-text-muted">Nenhuma posição avaliada. Cadastre os endereços em Cadastros › Carteiras.</p>}
+            {ativos.length>0&&(
+              <div className="mt-1 hidden grid-cols-[minmax(0,1fr)_88px_52px_56px_56px] gap-x-2 border-b border-gf-border py-1.5 text-micro font-bold tracking-[0.05em] text-gf-text-muted uppercase md:grid">
+                <span>Ativo</span><span className="text-right">Valor</span><span className="text-right">Peso</span>
+                <span className="text-right">7d</span><span className="text-right">30d</span>
+              </div>
+            )}
+            {ativos.map(a=>{
+              const p7=variacaoCripto(a.posicoes,precos,7),p30=variacaoCripto(a.posicoes,precos,30);
+              const sub=[fmtQtd(a.qtd),a.chains.map(c=>ROTULO_CHAIN[c]||c).join(", "),a.caixas.join(", ")].filter(Boolean).join(" · ");
+              return isMobile?(
+                <div key={a.simbolo} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-gf-border-soft py-2.5 last:border-b-0">
+                  <span className="text-strong font-bold">{a.simbolo}</span>
+                  <span className="text-right text-strong font-bold tabular-nums">{fmtBRL0(a.valor)}</span>
+                  <span className="col-span-2 truncate text-meta text-gf-text-dim tabular-nums">
+                    {pctBR(a.peso)} · 7d <DeltaPct v={p7?.pct}/> · 30d <DeltaPct v={p30?.pct}/> · {sub}
+                  </span>
+                </div>
+              ):(
+                <div key={a.simbolo} className="grid grid-cols-[minmax(0,1fr)_88px_52px_56px_56px] items-center gap-x-2 border-b border-gf-border-soft py-2 text-small tabular-nums last:border-b-0">
+                  <span className="min-w-0">
+                    <b className="text-body">{a.simbolo}</b>
+                    <span className="block truncate text-meta text-gf-text-muted">{sub}</span>
+                  </span>
+                  <span className="text-right font-semibold">{fmtBRL0(a.valor)}</span>
+                  <span className="text-right text-gf-text-dim">{pctBR(a.peso)}</span>
+                  <DeltaPct v={p7?.pct} className="text-right"/>
+                  <DeltaPct v={p30?.pct} className="text-right"/>
+                </div>
+              );
+            })}
+            <div className="flex-1"/>
+            <p className="mt-3 mb-0 text-meta text-gf-text-muted">
+              Variação só de preço, em R$ (o câmbio entra). Custo médio e lucro por venda vêm com o histórico de compras.
+            </p>
+          </div>
+        </div>
+      </Capitulo>
+    </div>
+  );
+}
+
+/**
+ * O que é pontual e não tem leitura automática (PATRIMONIO_MANUAL): posição de
+ * LP, ativo sem preço, bolsa até haver Open Finance. A data de atualização é a
+ * do último valor digitado: um número à mão envelhece, e a tela mostra quanto.
+ */
+function PatrimonioManual({itens,onItens,caixas,isMobile}){
+  const hoje=new Date().toISOString().slice(0,10);
+  const editar=(id,patch)=>onItens(itens.map(m=>m.id===id?{...m,...patch,
+    ...("valor" in patch?{atualizado:hoje}:{})}:m));
+  const campo=isMobile?inpM:inp, selCampo=isMobile?selM:sel;
+  const rotClasse={RF:"Renda fixa",CRIPTO:"Cripto",BOLSA:"Bolsa",OUTRO:"Outros"};
+  return(
+    <div className="mt-3 border-t border-gf-border-soft pt-2.5">
+      <div className="flex items-center gap-2">
+        <Rotulo className="flex-1">Lançado à mão</Rotulo>
+        <button onClick={()=>onItens([...itens,{id:uid(),descricao:"",classe:"OUTRO",caixa:"",valor:0,atualizado:hoje,obs:""}])}
+          className="gf-btn inline-flex items-center gap-0.5 text-small text-gf-teal-600"><Plus className="size-3.5"/>Lançar</button>
+      </div>
+      {itens.length===0&&(
+        <p className="mt-1 mb-0 text-meta text-gf-text-muted">Para o que não tem leitura automática: posição de LP, ativo sem preço, bolsa.</p>
+      )}
+      <datalist id="gf-caixas-pat">{caixas.map(n=><option key={n} value={n}/>)}</datalist>
+      <div className={cn("mt-1.5 flex flex-col",isMobile?"gap-2":"gap-1.5")}>
+        {itens.map(m=>{
+          const campos=[
+            <input key="d" value={m.descricao} onChange={e=>editar(m.id,{descricao:e.target.value})} aria-label="Descrição"
+              placeholder="Descrição (ex.: LP UNI-V2)" style={campo}/>,
+            <select key="c" value={m.classe} onChange={e=>editar(m.id,{classe:e.target.value})} aria-label="Classe" style={selCampo}>
+              {CLASSES_MANUAL.map(k=><option key={k} value={k}>{rotClasse[k]}</option>)}
+            </select>,
+            <input key="x" value={m.caixa} list="gf-caixas-pat" onChange={e=>editar(m.id,{caixa:e.target.value})} aria-label="Caixa"
+              placeholder="Caixa" style={campo}/>,
+            <input key="v" defaultValue={m.valor?String(m.valor).replace(".",","):""} inputMode="decimal" aria-label="Valor em R$"
+              placeholder="R$" onBlur={e=>{const v=parseBRL(e.target.value);if(v!==m.valor) editar(m.id,{valor:v});}}
+              style={{...campo,textAlign:"right"}}/>,
+          ];
+          const remover=()=>onItens(itens.filter(x=>x.id!==m.id));
+          const quando=m.atualizado?`valor de ${dataCurta(m.atualizado)}/${m.atualizado.slice(2,4)}`:"";
+          return isMobile?(
+            <CardForm key={m.id} onRemover={remover} rodape={quando}>
+              <CampoCard label="Descrição" largo>{campos[0]}</CampoCard>
+              <CampoCard label="Classe">{campos[1]}</CampoCard>
+              <CampoCard label="Caixa">{campos[2]}</CampoCard>
+              <CampoCard label="Valor" largo>{campos[3]}</CampoCard>
+            </CardForm>
+          ):(
+            <div key={m.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,104px)_minmax(0,104px)_minmax(0,96px)_auto] items-center gap-1.5">
+              {campos}
+              <button onClick={remover} aria-label="Remover" title={quando}
+                className="gf-btn rounded p-1 text-gf-text-muted hover:text-gf-red-600"><X className="size-3.5"/></button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function TelaFuturo(pp){
   const{mesRef,futuros,recorrentes,encerrados,compras,renda,onEncerrar,onVerMes}=pp;
   const max=Math.max(1,...futuros.map(f=>f.total));
@@ -4626,6 +5134,10 @@ export default function App(){
   // Cripto (E3-H1): as carteiras são do app; as posições, do Apps Script.
   const [carteiras,setCarteiras]=useState([]);
   const [crPosicoes,setCrPosicoes]=useState([]);
+  const [crPrecos,setCrPrecos]=useState([]);
+  const [crHist,setCrHist]=useState([]);
+  // E3-H2: o que é pontual, lançado à mão na tela Investimentos.
+  const [patManual,setPatManual]=useState([]);
   const [ajustes,setAjustes]=useState({});
   const [pedindoSync,setPedindoSync]=useState(false);
   const [parcelaMes,setParcelaMes]=useState(null);
@@ -4733,6 +5245,15 @@ export default function App(){
     carteirasTimer.current=setTimeout(()=>{
       gravarSimples("CRIPTO_CARTEIRAS!A2:E","CRIPTO_CARTEIRAS!A2",
         lista.filter(c=>c.endereco).map(carteiraToRow),"carteiras");
+    },1200);
+  },[gravarSimples]);
+
+  const patTimer=useRef(null);
+  const syncPatManual=useCallback(lista=>{
+    clearTimeout(patTimer.current);
+    patTimer.current=setTimeout(()=>{
+      gravarSimples("PATRIMONIO_MANUAL!A2:F","PATRIMONIO_MANUAL!A2",
+        lista.filter(m=>m.descricao||m.valor).map(patManualToRow),"patrimônio manual");
     },1200);
   },[gravarSimples]);
 
@@ -4874,7 +5395,7 @@ export default function App(){
       // Uma aba por vez: com Promise.all, uma única aba faltando derrubaria a
       // leitura inteira e o Open Finance sumiria da tela sem erro visível.
       let ofTx=[],ofCards=[],ofBills=[],ofAdj={},ofSt={},listaPessoas=[],mapaPago={},listaMetas=[];
-      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[];
+      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[],crPr=[],crH=[],listaPat=[];
       const lerAba=async(faixa,fn)=>{
         try{ return fn(await sheetsGet(faixa)); }
         catch(e){ console.warn(`Aba ${faixa.split("!")[0]} ausente ou ilegível.`,e); }
@@ -4900,6 +5421,9 @@ export default function App(){
         lerAba("OF_INVEST_MOV!A2:I",   rows=>{ofInvM=rows.filter(r=>r[0]).map(rowToInvestMov);}),
         lerAba("CRIPTO_CARTEIRAS!A2:E",rows=>{listaCarteiras=rows.filter(r=>String(r[0]||"").trim()).map(rowToCarteira);}),
         lerAba("CR_POSICOES!A2:L",     rows=>{crPos=rows.filter(r=>r[0]).map(rowToCrPosicao);}),
+        lerAba("CR_PRECOS!A2:H",       rows=>{crPr=rows.filter(r=>r[0]).map(rowToCrPreco);}),
+        lerAba("CR_HIST!A2:H",         rows=>{crH=rows.filter(r=>r[0]).map(rowToCrHist);}),
+        lerAba("PATRIMONIO_MANUAL!A2:F",rows=>{listaPat=rows.filter(r=>r[0]||r[3]).map(rowToPatManual);}),
       ]);
       setOfTransacoes(ofTx);
       setOfCartoes(ofCards);
@@ -4914,6 +5438,9 @@ export default function App(){
       setOfInvestMov(ofInvM);
       setCarteiras(listaCarteiras);
       setCrPosicoes(crPos);
+      setCrPrecos(crPr);
+      setCrHist(crH);
+      setPatManual(listaPat);
 
       const mesesOF=new Set(ofTx.map(t=>t.mesRef).filter(Boolean));
       const allMeses=new Set([...Object.keys(byMesRD),...Object.keys(byMesInv),
@@ -4974,10 +5501,10 @@ export default function App(){
         (await sheetsGet("OF_STATUS!A2:B")).filter(r=>r[0]).forEach(r=>{st[r[0]]=r[1];});
         const marca=marcaDoSync(st);
         if(!marca||marca===marcaOF.current) return;
-        const [tx,cards,bills,inv,invH,invM,crPos]=await Promise.all([
+        const [tx,cards,bills,inv,invH,invM,crPos,crPr,crH]=await Promise.all([
           sheetsGet("OF_TRANSACOES!A2:P"),sheetsGet("OF_CARTOES!A2:H"),sheetsGet("OF_FATURAS!A2:F"),
           sheetsGet("OF_INVESTIMENTOS!A2:O"),sheetsGet("OF_INVEST_HIST!A2:G"),sheetsGet("OF_INVEST_MOV!A2:I"),
-          sheetsGet("CR_POSICOES!A2:L"),
+          sheetsGet("CR_POSICOES!A2:L"),sheetsGet("CR_PRECOS!A2:H"),sheetsGet("CR_HIST!A2:H"),
         ]);
         const ofTx=tx.filter(r=>r[0]).map(rowToOfTx);
         // Leitura que falhou volta vazia (sheetsGet devolve [] em erro). Trocar a
@@ -4991,6 +5518,8 @@ export default function App(){
         setOfInvestMov(invM.filter(r=>r[0]).map(rowToInvestMov));
         // Leitura vazia não apaga as posições: igual à fatura acima.
         if(crPos.length) setCrPosicoes(crPos.filter(r=>r[0]).map(rowToCrPosicao));
+        if(crPr.length) setCrPrecos(crPr.filter(r=>r[0]).map(rowToCrPreco));
+        if(crH.length) setCrHist(crH.filter(r=>r[0]).map(rowToCrHist));
         setOfStatus(st);
         // Mês que só existe no Open Finance (fatura nova) ganha balde vazio,
         // para aparecer no seletor como no carregamento inicial.
@@ -5390,6 +5919,10 @@ export default function App(){
   };
   const definirCaixa=(id,nome)=>setAjuste("INV",id,{apelido:nome});
   const salvarCarteiras=lista=>{setCarteiras(lista);syncCarteiras(lista);};
+  const salvarPatManual=lista=>{setPatManual(lista);syncPatManual(lista);};
+  // O patrimônio inteiro (E3-H2): CDBs por caixa + carteiras + o lançado à mão.
+  const crInfo=carteirasCripto(carteiras,crPosicoes,ajustes);
+  const patrimonio=patrimonioDe(reserva,crInfo,patManual,metasVigentes(metas,mesRef).metas);
   const ignorarToken=(chave,val)=>setAjuste("TOKEN",chave,{ignorada:val});
   const hBanco=horasDesde(pluggyEm);
   const pendencias=pendenciasDoMes({
@@ -5412,7 +5945,7 @@ export default function App(){
   };
   /** Ir de uma pendência ou atalho para onde ela se resolve. */
   const irParaAlvo=ir=>{
-    if(ir==="conexao"||ir==="categorias"||ir==="cartoes"||ir==="caixas"||ir==="planoCad"){
+    if(ir==="conexao"||ir==="categorias"||ir==="cartoes"||ir==="caixas"||ir==="carteiras"||ir==="planoCad"){
       setCadVista(ir==="planoCad"?"plano":ir); irPara("cad"); return;
     }
     irPara(ir);
@@ -5721,9 +6254,9 @@ export default function App(){
         {/* Investimentos: por enquanto só a reserva (cofrinhos por caixa). O
             resto dos investimentos entra aqui depois. */}
         {tela==="invest"&&(
-          <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-            <CardReserva reserva={reserva} onIr={irParaAlvo}/>
-          </div>
+          <TelaInvest patrimonio={patrimonio} cr={crInfo} precos={crPrecos} hist={crHist} carteiras={carteiras}
+            ajustes={ajustes} reserva={reserva} manual={patManual} onManual={salvarPatManual}
+            status={ofStatus} onIr={irParaAlvo} isMobile={isMobile}/>
         )}
 
         {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}

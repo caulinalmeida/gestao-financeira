@@ -187,6 +187,13 @@ var ABA_CR_HIST       = 'CR_HIST';
 var COLS_CR_HIST      = ['data','endereco','chain','token','simbolo','qtd','valor_brl','atualizado_em'];
 var CR_VALOR_MIN_BRL  = 1;
 
+// O que é pontual e não tem leitura automática: posição de LP, ativo sem
+// preço, bolsa até haver Open Finance (E3-H2). Escrita pelo APP, na tela
+// Investimentos. `classe` é RF, CRIPTO, BOLSA ou OUTRO; `atualizado` é a data
+// (AAAA-MM-DD, texto) em que o valor foi digitado.
+var ABA_PAT_MANUAL  = 'PATRIMONIO_MANUAL';
+var COLS_PAT_MANUAL = ['descricao','classe','caixa','valor','atualizado','obs'];
+
 // Fuso para exibir horários nos diagnósticos. As datas em si são guardadas
 // como Date/ISO; isto é só apresentação.
 var FUSO = 'America/Sao_Paulo';

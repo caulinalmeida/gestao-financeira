@@ -71,6 +71,10 @@ function garantirAbas() {
   aba(ABA_CR_POSICOES, COLS_CR_POSICOES);
   aba(ABA_CR_PRECOS,   COLS_CR_PRECOS);
   aba(ABA_CR_HIST,     COLS_CR_HIST);
+  // PATRIMONIO_MANUAL é do APP. A data como texto, pelo mesmo motivo de METAS.
+  var pm = aba(ABA_PAT_MANUAL, COLS_PAT_MANUAL);
+  pm.getRange(2, col(COLS_PAT_MANUAL, 'atualizado') + 1, Math.max(1, pm.getMaxRows() - 1), 1)
+    .setNumberFormat('@');
   // METAS também é do app. As colunas de mês ficam como TEXTO: se o usuário
   // digitar "2027-04" direto na planilha, o Sheets converteria para data e a
   // API devolveria "01/04/2027" — a mesma família do mes_ref virando Date.
@@ -81,7 +85,7 @@ function garantirAbas() {
                                    ABA_STATUS, ABA_AJUSTES, ABA_PESSOAS,
                                    ABA_PAGO, ABA_SYNC_LOG, ABA_METAS, ABA_INVEST,
                                    ABA_INVEST_HIST, ABA_INVEST_MOV, ABA_CR_CARTEIRAS,
-                                   ABA_CR_POSICOES, ABA_CR_PRECOS, ABA_CR_HIST].join(', ');
+                                   ABA_CR_POSICOES, ABA_CR_PRECOS, ABA_CR_HIST, ABA_PAT_MANUAL].join(', ');
   Logger.log(msg);
   return msg;
 }

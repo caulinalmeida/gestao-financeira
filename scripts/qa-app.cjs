@@ -81,6 +81,10 @@ const alvos = [
   'function uid(', 'function redeDoEndereco(', 'function pareceSegredo(', 'function chaveToken(',
   'function rowToCarteira(', 'function carteiraToRow(', 'function rowToCrPosicao(',
   'function tokenIgnorado(', 'function carteirasCripto(',
+  // E3-H2 (o hub do patrimônio)
+  'function rowToCrPreco(', 'function rowToCrHist(', 'function diaMenos(', 'function variacaoCripto(',
+  'function serieCriptoDiaria(', 'function ativosCripto(', 'const CLASSES_PATRIMONIO=',
+  'function rowToPatManual(', 'function patManualToRow(', 'function patrimonioDe(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -98,9 +102,11 @@ const linhas = [
   extrairLinha('const GRUPOS='),
   extrairLinha('const SENTIDO_GRUPO='),
   extrairLinha('const CR_VALOR_MIN='),
+  extrairLinha('const CLASSES_MANUAL='),
+  extrairLinha('const SEM_CAIXA='),
 ].filter(Boolean);
 ok('todas as funções alvo foram encontradas', faltou.length === 0, faltou.join(', '));
-ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 9);
+ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 11);
 
 const ctx = {};
 vm.createContext(ctx);
@@ -1737,6 +1743,81 @@ console.log('\n=== 32. Carteiras de cripto ===');
   ok('CadCarteiras: segredo apaga o campo e não entra no estado',
      /if\(pareceSegredo\(v\)\)\{[\s\S]*?endereco:""[\s\S]*?return;/.test(comp));
   ok('CadCarteiras: nome de token é texto, nunca link', !/<a\s|href=/.test(comp));
+}
+
+// ── 33. O hub do patrimônio (E3-H2) ─────────────────────────────────────────
+// Valores FICTÍCIOS: o repositório é público.
+console.log('\n=== 33. Patrimônio, variação e posições ===');
+{
+  eq('diaMenos atravessa o mês', ctx.diaMenos('2027-01-03', 7), '2026-12-27');
+  const precos = [
+    ['2026-12-01', 'solana', 'nativo', 'SOL', '50', '250', 'helius', ''],
+    ['2026-12-24', 'solana', 'nativo', 'SOL', '58', '300', 'helius', ''],
+    ['2026-12-31', 'solana', 'nativo', 'SOL', '60', '330', 'helius', ''],
+    ['2026-12-31', 'bitcoin', 'nativo', 'BTC', '1', '500000', 'cg', ''],
+  ].map(ctx.rowToCrPreco);
+  const pos = [
+    { chave: 'solana:nativo', qtd: 10, valorBrl: 3300 },
+    { chave: 'bitcoin:nativo', qtd: 0.01, valorBrl: 5000 },
+  ];
+  const v7 = ctx.variacaoCripto(pos, precos, 7);
+  eq('7d: preço do último dia gravado até 31/12 − 7 = 24/12, quantidade de hoje', v7.delta, 300);
+  eq('7d: em %', Math.round(v7.pct * 10) / 10, 10);
+  eq('7d: BTC sem preço antigo não entra e marca incompleto', v7.completo, false);
+  eq('30d usa o preço de 01/12', ctx.variacaoCripto(pos, precos, 30).delta, 800);
+  eq('sem histórico tão antigo: null', ctx.variacaoCripto(pos, precos, 60), null);
+  eq('sem preço nenhum: null', ctx.variacaoCripto(pos, [], 1), null);
+
+  const ajI = { 'TOKEN:solana:SPAM': { ignorada: true } };
+  const hist = [
+    ['2026-12-30', 'A', 'solana', 'nativo', 'SOL', '1', '300,00', ''],
+    ['2026-12-31', 'A', 'solana', 'nativo', 'SOL', '1', '330,00', ''],
+    ['2026-12-31', 'A', 'solana', 'SPAM', 'SPAM', '1', '50,00', ''],
+    ['2026-12-31', 'B', 'solana', 'nativo', 'SOL', '1', '999,00', ''],
+  ].map(ctx.rowToCrHist);
+  eq('série diária: só carteira ativa e sem token ignorado',
+    JSON.stringify(ctx.serieCriptoDiaria(hist, [{ endereco: 'A', ativa: true }, { endereco: 'B', ativa: false }], ajI)),
+    JSON.stringify([{ data: '2026-12-30', v: 300 }, { data: '2026-12-31', v: 330 }]));
+
+  const cr = {
+    total: 1000, carteiras: [
+      { ativa: true, caixa: 'Hold', total: 800, avaliadas: [
+        { simbolo: 'SOL', qtd: 2, valorBrl: 600, chain: 'solana' }, { simbolo: 'ETH', qtd: 0.1, valorBrl: 200, chain: 'base' }] },
+      { ativa: true, caixa: 'Risco', total: 200, avaliadas: [{ simbolo: 'ETH', qtd: 0.1, valorBrl: 200, chain: 'arbitrum' }] },
+      { ativa: false, caixa: 'Risco', total: 999, avaliadas: [{ simbolo: 'BTC', qtd: 1, valorBrl: 999, chain: 'bitcoin' }] },
+    ]
+  };
+  const at = ctx.ativosCripto(cr);
+  eq('ativos: o mesmo símbolo em duas redes soma, carteira pausada fora', at.map(a => a.simbolo + ' ' + a.valor).join(', '), 'SOL 600, ETH 400');
+  eq('ativos: peso sobre a cripto', at[1].peso, 40);
+  eq('ativos: redes e caixas', at[1].chains.join() + ' | ' + at[1].caixas.join(), 'base,arbitrum | Hold,Risco');
+
+  const rf = { caixas: [{ nome: 'Reserva', saldo: 15000, cdbs: [1, 2] }, { nome: 'Hold', saldo: 100, cdbs: [3] }],
+    totalSemCaixa: 50, semCaixa: [4] };
+  const manual = [
+    ctx.rowToPatManual(['LP', 'CRIPTO', 'Risco', '120,50', '2026-12-22', '']),
+    ctx.rowToPatManual(['Ações', 'BOLSA', '', '1000', '', '']),
+    ctx.rowToPatManual(['zerado', 'RF', 'Hold', '0', '', '']),
+  ];
+  eq('manual: valor BR', manual[0].valor, 120.5);
+  eq('manual: classe estranha vira OUTRO', ctx.rowToPatManual(['x', 'IMOVEL', '', '1', '', '']).classe, 'OUTRO');
+  eq('manual: grava descricao, classe, caixa, valor, atualizado, obs',
+    JSON.stringify(ctx.patManualToRow({ descricao: 'LP', classe: 'CRIPTO', caixa: 'Risco', valor: 120.5, atualizado: '2026-12-22', obs: '' })),
+    JSON.stringify(['LP', 'CRIPTO', 'Risco', '120.5', '2026-12-22', '']));
+  const pt = ctx.patrimonioDe(rf, cr, manual, { RESERVA: 25000 });
+  const cx = Object.fromEntries(pt.caixas.map(c => [c.nome, c]));
+  eq('patrimônio: total de CDB + carteiras ativas + manual', pt.total, 15000 + 100 + 50 + 1000 + 120.5 + 1000);
+  eq('caixa com META vem primeiro e é a Reserva', pt.caixas[0].nome + ' ' + pt.caixas[0].pct, 'Reserva 60');
+  eq('caixa mistura classes (Hold: RF + cripto)', cx.Hold.rf + '+' + cx.Hold.cripto, '100+800');
+  eq('manual cai na caixa dele (Risco: cripto + LP)', cx.Risco.cripto, 320.5);
+  eq('CDB sem caixa e manual sem caixa: "Sem caixa", por último', pt.caixas[pt.caixas.length - 1].nome, 'Sem caixa');
+  ok('"Sem caixa" nunca tem meta', cx['Sem caixa'].meta === null);
+  const cls = Object.fromEntries(pt.classes.map(c => [c.k, c.valor]));
+  eq('classes: Reserva é a RF da caixa com META', cls.RESERVA, 15000);
+  eq('classes: o resto da RF é Renda fixa', cls.RF, 150);
+  eq('classes: cripto (carteiras + manual cripto)', cls.CRIPTO, 1120.5);
+  eq('classes: bolsa manual', cls.BOLSA, 1000);
+  eq('sem META, a reserva é renda fixa', Object.fromEntries(ctx.patrimonioDe(rf, cr, [], {}).classes.map(c => [c.k, c.valor])).RESERVA, 0);
 }
 
 console.log('\n' + '='.repeat(52));

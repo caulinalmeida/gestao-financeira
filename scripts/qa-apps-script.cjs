@@ -850,6 +850,23 @@ console.log('\n=== 13. Cripto: posições, dia e contrato ===');
   ok('nenhum endereço bc1 no App.jsx nem nos .gs', !/\bbc1[02-9ac-hj-np-z]{20,}/.test(appSrc + gsTudo));
 }
 
+// PATRIMONIO_MANUAL (E3-H2): escrita pelo app, criada pelo script.
+{
+  eqArr('COLS_PAT_MANUAL', sandbox.COLS_PAT_MANUAL, ['descricao', 'classe', 'caixa', 'valor', 'atualizado', 'obs']);
+  const sheetsGs = fs.readFileSync(path.join(DIR, 'Sheets.gs'), 'utf8');
+  ok('garantirAbas() cria PATRIMONIO_MANUAL com a data como texto',
+     /aba\(ABA_PAT_MANUAL[\s\S]*?setNumberFormat\('@'\)/.test(sheetsGs));
+  const f = appSrc.match(/PATRIMONIO_MANUAL!A2:([A-Z])/);
+  ok('faixa PATRIMONIO_MANUAL cobre as ' + sandbox.COLS_PAT_MANUAL.length + ' colunas',
+     f && f[1].charCodeAt(0) - 64 === sandbox.COLS_PAT_MANUAL.length);
+  const fP = appSrc.match(/CR_PRECOS!A2:([A-Z])/), fH = appSrc.match(/CR_HIST!A2:([A-Z])/);
+  ok('faixas CR_PRECOS e CR_HIST cobrem as colunas',
+     fP && fP[1].charCodeAt(0) - 64 === sandbox.COLS_CR_PRECOS.length &&
+     fH && fH[1].charCodeAt(0) - 64 === sandbox.COLS_CR_HIST.length);
+  ok('rowToCrPreco lê preco_brl na coluna 5', sandbox.COLS_CR_PRECOS[5] === 'preco_brl' && /function rowToCrPreco\(row\)\{[\s\S]*?row\[5\]/.test(appSrc));
+  ok('rowToCrHist lê valor_brl na coluna 6', sandbox.COLS_CR_HIST[6] === 'valor_brl' && /function rowToCrHist\(row\)\{[\s\S]*?row\[6\]/.test(appSrc));
+}
+
 console.log('\n' + '='.repeat(52));
 console.log('RESULTADO: ' + passes + ' passaram, ' + falhas + ' falharam');
 console.log('='.repeat(52));
