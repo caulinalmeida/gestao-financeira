@@ -102,6 +102,7 @@ var HORA_CRIPTO = 23;
 function criptoDiario() {
   sincronizarCriptoAgora();
   atualizarMercadoAgora();   // E3-H5: as zonas do dia
+  _tgAvisarQuedas();         // E3-H8: a queda forte do dia, no Telegram
 }
 
 function syncDiario() {
@@ -115,6 +116,9 @@ function syncDiario() {
  * de um clique antigo, se o gatilho tiver ficado parado).
  */
 function verificarPedidoSync() {
+  // E3-H8: com TG_MODO = POLL, os toques no Telegram chegam por aqui.
+  try { _tgPoll(); } catch (eTg) { Logger.log('Telegram: ' + eTg); }
+
   // O webhook do Pluggy (Webhook.gs) deixa o pedido numa propriedade, não na
   // planilha: ler propriedade é barato e não disputa OF_STATUS com o sync.
   if (_consumirPedidoWebhook()) {

@@ -153,7 +153,7 @@ async function lerSnapshotLocal(){
   }
   return snapshotLocal;
 }
-/** "OF_AJUSTES!A2:I" → as linhas da aba, cortadas nas colunas da faixa. */
+/** "OF_AJUSTES!A2:J" → as linhas da aba, cortadas nas colunas da faixa. */
 function faixaDoSnapshot(snap,range){
   const m=String(range).match(/^([^!]+)!([A-Z]+)(\d+)(?::([A-Z]+))?/);
   if(!m) return [];
@@ -442,6 +442,8 @@ const TIPOS_META={
   PISO:{rotulo:"Piso em zona de compra (%)",chaves:["CRIPTO"]},
   FORA:{rotulo:"Caixa fora da alocação (1 fora, 0 dentro)",chaves:null}, // chave: nome da caixa
   INCLINACAO:{rotulo:"Inclinação pela zona (p.p.)",chaves:["CRIPTO"]},     // E3-H5
+  // E3-H8: os avisos no Telegram, editados em Cadastros › Avisos. Zero desliga.
+  AVISO:{rotulo:"Aviso no Telegram",chaves:["COMPRAS","FALHA","ZONA","QUEDA"]},
 };
 /**
  * A soma de cada nível da alocação que tem alguma chave: as classes e o que
@@ -559,7 +561,7 @@ function avisosMetas(metas){
     if(m.mesFim&&!ehMesKey(m.mesFim)) av.push(`${n}: mês final "${m.mesFim}" ilegível (use 2027-04).`);
     if(ehMesKey(m.mesInicio)&&ehMesKey(m.mesFim)&&m.mesFim<m.mesInicio) av.push(`${n}: termina antes de começar.`);
     const v=Number(m.valor);
-    if(TIPOS_POLITICA.includes(m.tipo)&&m.tipo!=="BANDA"){
+    if((TIPOS_POLITICA.includes(m.tipo)&&m.tipo!=="BANDA")||m.tipo==="AVISO"){
       if(!(v>=0)) av.push(`${n}: valor não pode ser negativo.`);
     }else if(!(v>0)) av.push(`${n}: valor precisa ser maior que zero.`);
     if(TIPOS_PCT.includes(m.tipo)&&v>100) av.push(`${n}: ${v}% passa de 100%.`);
@@ -2002,7 +2004,7 @@ function rowToOfFatura(row){
 }
 
 // OF_AJUSTES: tipo | ref_id | dono | classificacao | obs | ignorada |
-//             mes_ref_override | apelido | fingerprint
+//             mes_ref_override | apelido | fingerprint | tg_em
 // O fingerprint é guardado junto para religar o ajuste quando o Pluggy troca o
 // id da transação (ele deleta e recria quando data/descrição/valor mudam).
 const chaveAjuste=(tipo,refId)=>`${tipo}:${refId}`;
@@ -2011,15 +2013,80 @@ function rowToAjuste(row){
     classificacao:row[3]||"",obs:row[4]||"",
     ignorada:String(row[5]||"").toUpperCase()==="TRUE",
     mesRefOverride:row[6]?(parseMesRef(row[6])||""):"",apelido:row[7]||"",
-    fingerprint:row[8]||""};
+    fingerprint:row[8]||"",tgEm:String(row[9]||"").trim()};
 }
 function ajusteToRow(a){
   return[a.tipo||"TX",a.refId,a.dono||"",a.classificacao||"",a.obs||"",
-    a.ignorada?"TRUE":"FALSE",a.mesRefOverride||"",a.apelido||"",a.fingerprint||""];
+    a.ignorada?"TRUE":"FALSE",a.mesRefOverride||"",a.apelido||"",a.fingerprint||"",a.tgEm||""];
 }
 // Ajuste sem nenhuma decisão do usuário não precisa ocupar linha na planilha.
 function ajusteVazio(a){
   return !a||(!a.dono&&!a.classificacao&&!a.obs&&!a.ignorada&&!a.mesRefOverride&&!a.apelido);
+}
+
+// TG_AVISOS (E3-H8, escrita pelo Apps Script, Telegram.gs): cada compra avisada
+// no Telegram e o que foi decidido lá.
+//   tx_id | fingerprint | account_id | mes_ref | data | descricao | valor | parcela |
+//   message_id | enviado_em | dono | obs | ignorada | decidido_em | estado | atualizado_em
+function rowToTgAviso(row){
+  return{txId:String(row[0]||""),fingerprint:row[1]||"",accountId:row[2]||"",mesRef:row[3]||"",
+    data:String(row[4]||""),descricao:row[5]||"",valor:parseBRL(row[6]),parcela:row[7]||"",
+    enviadoEm:String(row[9]||""),dono:String(row[10]||"").trim(),obs:String(row[11]||"").trim(),
+    ignorada:String(row[12]||"").toUpperCase()==="TRUE",decididoEm:String(row[13]||"").trim(),
+    estado:String(row[14]||"").toUpperCase()};
+}
+
+/**
+ * Aplica nos ajustes o que foi decidido no Telegram. O TG_AVISOS é do Apps
+ * Script e o OF_AJUSTES é do app: a decisão atravessa por aqui, e o app grava.
+ *
+ *   - o Telegram só decide o que o app ainda não decidiu (ajuste com dono ou
+ *     ignorada e sem tgEm fica como está; o bot já respondeu "mude no app");
+ *   - entre dois toques, vale o último: tgEm guarda a hora da decisão aplicada,
+ *     e só uma decisão mais nova passa por cima.
+ *
+ * Devolve {mapa, n}: o mesmo objeto quando nada mudou.
+ */
+function aplicarTelegram(ajustes,avisos){
+  let mapa=ajustes||{},n=0;
+  (avisos||[]).forEach(a=>{
+    if(!a.txId||!a.decididoEm) return;
+    const k=chaveAjuste("TX",a.txId);
+    const atual=mapa[k];
+    if(atual?.tgEm&&atual.tgEm>=a.decididoEm) return;
+    if(atual&&(atual.dono||atual.ignorada)&&!atual.tgEm) return;
+    const base=atual||{tipo:"TX",refId:a.txId,dono:"",classificacao:"",obs:"",ignorada:false,
+      mesRefOverride:"",apelido:"",fingerprint:a.fingerprint||""};
+    if(mapa===ajustes) mapa={...ajustes};
+    mapa[k]={...base,dono:a.dono||base.dono,obs:a.obs||base.obs,ignorada:!!a.ignorada,
+      fingerprint:base.fingerprint||a.fingerprint||"",tgEm:a.decididoEm};
+    n++;
+  });
+  return{mapa,n};
+}
+
+/**
+ * Os avisos ligados, da aba METAS (tipo AVISO), com o padrão de quando não há
+ * linha. O mesmo padrão do Apps Script (TG_PADRAO, Telegram.gs): o QA confere.
+ *   COMPRAS 0 desliga, 1 só as que o dicionário não conhece, 2 todas
+ *   FALHA e ZONA 1 ligado, 0 desligado · QUEDA em %, 0 desliga
+ */
+const AVISO_PADRAO={COMPRAS:1,FALHA:1,ZONA:1,QUEDA:10};
+function configAvisos(metas,mesRef){
+  const out={...AVISO_PADRAO},ini={};
+  (metas||[]).forEach(m=>{
+    const k=String(m.chave||"").toUpperCase();
+    if(m.tipo!=="AVISO"||!(k in AVISO_PADRAO)||!metaValeEm(m,mesRef)) return;
+    if(ini[k]!==undefined&&(m.mesInicio||"")<ini[k]) return;
+    ini[k]=m.mesInicio||"";
+    out[k]=Number(m.valor)||0;
+  });
+  return out;
+}
+/** Troca um aviso: uma linha só, sem vigência (é liga e desliga, não fase do plano). */
+function definirAviso(metas,chave,valor){
+  return[...(metas||[]).filter(m=>!(m.tipo==="AVISO"&&String(m.chave).toUpperCase()===chave)),
+    {id:uid(),tipo:"AVISO",chave,valor:Number(valor)||0,mesInicio:"",mesFim:"",obs:""}];
 }
 
 /**
@@ -4421,6 +4488,94 @@ function CadCaixas({invest,ajustes,metasVig,onCaixa,isMobile}){
   );
 }
 
+/**
+ * Cadastros › Avisos (E3-H8). O que o bot do Telegram avisa, gravado na aba
+ * METAS (tipo AVISO), e as últimas compras avisadas. Quem manda é o Apps Script
+ * (Telegram.gs); o que se decide lá chega aqui por aplicarTelegram.
+ */
+function CadAvisos({metas,onMetas,mesRef,status,avisos,ajustes,isMobile}){
+  const cfg=configAvisos(metas,mesRef);
+  const def=(k,v)=>onMetas(definirAviso(metas,k,v));
+  const [queda,setQueda]=useState(String(cfg.QUEDA));
+  const st=status||{};
+  const linha=(titulo,nota,controle)=>(
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gf-border-soft py-3 last:border-b-0">
+      <div className="min-w-0 flex-1 basis-56">
+        <div className="text-body font-medium">{titulo}</div>
+        <div className="text-meta text-gf-text-muted">{nota}</div>
+      </div>
+      <div className="flex flex-wrap gap-1.5">{controle}</div>
+    </div>
+  );
+  const liga=k=>[["Desligado",0],["Ligado",1]].map(([l,v])=>(
+    <Chip key={l} on={(cfg[k]>0?1:0)===v} onClick={()=>def(k,v)}>{l}</Chip>));
+  const ultimos=[...(avisos||[])].sort((a,b)=>String(b.enviadoEm).localeCompare(String(a.enviadoEm))).slice(0,12);
+  const semDono=(avisos||[]).filter(a=>a.estado==="ENVIADA").length;
+  const situacao=a=>{
+    if(a.estado==="NO_APP") return{t:"classificada no app",c:"text-gf-text-muted"};
+    if(a.estado==="DECIDIDA"){
+      const aj=ajustes?.[chaveAjuste("TX",a.txId)];
+      const no=aj?.tgEm&&aj.tgEm>=a.decididoEm;
+      return{t:[a.ignorada?"ignorada":a.dono,a.obs&&`“${a.obs}”`].filter(Boolean).join(" · ")+(no?"":" · chegando"),c:"text-gf-teal-600"};
+    }
+    return{t:"sem dono",c:"text-gf-amber-600"};
+  };
+  return(
+    <div className="grid max-w-[760px] grid-cols-1 gap-3.5">
+      <div className={CARTAO_E2}>
+        <div className="text-strong font-semibold">Avisos no Telegram</div>
+        <div className="text-small text-gf-text-dim">
+          O bot manda; o que você decide lá (quem paga, a anotação) vale aqui.
+          {st.telegram_em?` Último envio ${tempoRelativo(st.telegram_em)}: ${st.telegram_resumo||""}.`:" Ainda nenhum envio registrado."}
+        </div>
+        {st.telegram_erro&&(
+          <div className="mt-2 flex items-center gap-1.5 text-small text-gf-amber-600">
+            <TriangleAlert className="size-3.5 shrink-0"/>{st.telegram_erro}
+          </div>
+        )}
+        <div className="mt-2">
+          {linha("Compras novas no cartão",
+            "Chega no sync seguinte à compra, com botões de quem paga. Responder a mensagem anota o que é. Parcela de compra antiga não avisa.",
+            [["Desligado",0],["Só as que o dicionário não conhece",1],["Todas",2]].map(([l,v])=>(
+              <Chip key={l} on={cfg.COMPRAS===v} onClick={()=>def("COMPRAS",v)}>{l}</Chip>)))}
+          {linha("Falha de sincronização","Fatura, cofrinhos, cripto e mercado: uma vez quando quebra, outra quando volta.",liga("FALHA"))}
+          {linha("Mudança de zona de mercado","Quando um ativo troca de zona (barata, neutra, cara…), com folga de 2 pontos na borda.",liga("ZONA"))}
+          {linha("Queda forte num dia","Só de preço, por ativo que pese ao menos 1% da cripto, conferido às 23h. Zero desliga.",
+            <label className="flex items-center gap-1.5 text-small">
+              <input type="number" min="0" max="90" step="1" value={queda} aria-label="Queda em % que gera aviso"
+                onChange={e=>setQueda(e.target.value)}
+                onBlur={()=>{const v=Math.max(0,Math.min(90,Number(queda)||0));setQueda(String(v));if(v!==cfg.QUEDA) def("QUEDA",v);}}
+                style={{...(isMobile?inpM:inp),width:72,textAlign:"right"}}/>
+              % ou mais
+            </label>)}
+        </div>
+        <p className="mt-2 mb-0 text-meta text-gf-text-muted">
+          Das 22h às 7h a mensagem chega sem som. No bot, /pendentes lista as compras ainda sem dono.
+        </p>
+      </div>
+      <div className={CARTAO_E2}>
+        <div className="flex items-baseline justify-between gap-3">
+          <div className="text-strong font-semibold">Últimas compras avisadas</div>
+          {semDono>0&&<div className="text-meta text-gf-amber-600">{semDono} sem dono</div>}
+        </div>
+        {ultimos.length===0&&<p className="mt-2 mb-0 text-small text-gf-text-muted">Nenhuma compra avisada ainda.</p>}
+        {ultimos.map(a=>{
+          const sit=situacao(a);
+          return(
+            <div key={a.txId} className="flex items-baseline gap-3 border-b border-gf-border-soft py-2 last:border-b-0">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-body">{a.descricao}</div>
+                <div className={cn("truncate text-meta",sit.c)}>{dataCurta(a.data)} · {sit.t}</div>
+              </div>
+              <div className="shrink-0 text-body tabular-nums">{fmtBRL(a.valor)}</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** Endereço encurtado para exibir: o inteiro vai no title. */
 function abrevEnd(a){a=String(a||"");return a.length>14?`${a.slice(0,6)}…${a.slice(-4)}`:a;}
 /** Quantidade de token: poucas casas para o que é grande, todas as que importam para o que é pequeno. */
@@ -6283,6 +6438,7 @@ export default function App(){
   const [crPrecos,setCrPrecos]=useState([]);
   const [crHist,setCrHist]=useState([]);
   const [mercado,setMercado]=useState([]);   // E3-H5: aba MERCADO
+  const [tgAvisos,setTgAvisos]=useState([]); // E3-H8: aba TG_AVISOS (compras avisadas no Telegram)
   const [crMov,setCrMov]=useState([]);       // E3-H6: aba CR_MOV (o histórico de custo)
   // E3-H2: o que é pontual, lançado à mão na tela Investimentos.
   const [patManual,setPatManual]=useState([]);
@@ -6443,7 +6599,7 @@ export default function App(){
     ajusteTimer.current=setTimeout(async()=>{
       setSyncStatus("salvando...");
       try{
-        await sheetsClear("OF_AJUSTES!A2:I");
+        await sheetsClear("OF_AJUSTES!A2:J");
         const linhas=Object.values(mapa).filter(a=>!ajusteVazio(a)).map(ajusteToRow);
         if(linhas.length) await sheetsAppend("OF_AJUSTES!A2",linhas);
         setSyncStatus("salvo ✓");
@@ -6543,7 +6699,7 @@ export default function App(){
       // Uma aba por vez: com Promise.all, uma única aba faltando derrubaria a
       // leitura inteira e o Open Finance sumiria da tela sem erro visível.
       let ofTx=[],ofCards=[],ofBills=[],ofAdj={},ofSt={},listaPessoas=[],mapaPago={},listaMetas=[];
-      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[],crPr=[],crH=[],listaPat=[],merc=[],crM=[];
+      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[],crPr=[],crH=[],listaPat=[],merc=[],crM=[],tgAv=[];
       const lerAba=async(faixa,fn)=>{
         try{ return fn(await sheetsGet(faixa)); }
         catch(e){ console.warn(`Aba ${faixa.split("!")[0]} ausente ou ilegível.`,e); }
@@ -6552,7 +6708,7 @@ export default function App(){
         lerAba("OF_TRANSACOES!A2:P",rows=>{ofTx=rows.filter(r=>r[0]).map(rowToOfTx);}),
         lerAba("OF_CARTOES!A2:H",   rows=>{ofCards=rows.filter(r=>r[0]).map(rowToOfCartao);}),
         lerAba("OF_FATURAS!A2:F",   rows=>{ofBills=rows.filter(r=>r[0]).map(rowToOfFatura);}),
-        lerAba("OF_AJUSTES!A2:I",   rows=>{rows.filter(r=>r[1]).map(rowToAjuste)
+        lerAba("OF_AJUSTES!A2:J",   rows=>{rows.filter(r=>r[1]).map(rowToAjuste)
           .forEach(a=>{ofAdj[chaveAjuste(a.tipo,a.refId)]=a;});}),
         lerAba("OF_STATUS!A2:B",    rows=>{rows.filter(r=>r[0]).forEach(r=>{ofSt[r[0]]=r[1];});}),
         lerAba("PESSOAS!A2:A",      rows=>{
@@ -6574,11 +6730,16 @@ export default function App(){
         lerAba("PATRIMONIO_MANUAL!A2:F",rows=>{listaPat=rows.filter(r=>r[0]||r[3]).map(rowToPatManual);}),
         lerAba("MERCADO!A2:R",         rows=>{merc=rows.filter(r=>r[0]).map(rowToMercado);}),
         lerAba("CR_MOV!A2:L",          rows=>{crM=rows.filter(r=>r[0]).map(rowToCrMov);}),
+        lerAba("TG_AVISOS!A2:P",       rows=>{tgAv=rows.filter(r=>r[0]).map(rowToTgAviso);}),
       ]);
       setOfTransacoes(ofTx);
       setOfCartoes(ofCards);
       setOfFaturas(ofBills);
-      setAjustes(ofAdj);
+      // O que foi decidido no Telegram entra nos ajustes e é gravado no OF_AJUSTES.
+      const comTg=aplicarTelegram(ofAdj,tgAv);
+      setAjustes(comTg.mapa);
+      if(comTg.n) syncAjustes(comTg.mapa);
+      setTgAvisos(tgAv);
       setOfStatus(ofSt);
       setPessoas(listaPessoas);
       setPago(mapaPago);
@@ -6651,6 +6812,14 @@ export default function App(){
       try{
         const st={};
         (await sheetsGet("OF_STATUS!A2:B")).filter(r=>r[0]).forEach(r=>{st[r[0]]=r[1];});
+        // O Telegram não passa pelo OF_STATUS (o webhook não pode disputar a aba com
+        // o sync): o TG_AVISOS é relido sempre, e a decisão nova vai para os ajustes.
+        const tgRows=await sheetsGet("TG_AVISOS!A2:P");
+        if(tgRows.length){
+          const av=tgRows.filter(r=>r[0]).map(rowToTgAviso);
+          setTgAvisos(av);
+          setAjustes(prev=>{const r=aplicarTelegram(prev,av);if(!r.n) return prev;syncAjustes(r.mapa);return r.mapa;});
+        }
         const marca=marcaDoSync(st);
         if(!marca||marca===marcaOF.current) return;
         const [tx,cards,bills,inv,invH,invM,crPos,crPr,crH,merc,crM]=await Promise.all([
@@ -6701,7 +6870,7 @@ export default function App(){
       window.removeEventListener("focus",conferir);
       clearInterval(timer);
     };
-  },[]);
+  },[syncAjustes]);
 
   // ── Login ─────────────────────────────────────────────────────────────────
   const handleLogin=async()=>{
@@ -7420,7 +7589,7 @@ export default function App(){
         {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}
         {tela==="cad"&&(
           <div className="mb-4 flex flex-wrap gap-1.5">
-            {[["plano","Plano"],["categorias","Categorias e dicionário"],["pessoas","Pessoas"],["caixas","Caixas"],["carteiras","Carteiras"],["cartoes","Cartões"],["conexao","Conexão"]].map(([k,l])=>(
+            {[["plano","Plano"],["categorias","Categorias e dicionário"],["pessoas","Pessoas"],["caixas","Caixas"],["carteiras","Carteiras"],["cartoes","Cartões"],["avisos","Avisos"],["conexao","Conexão"]].map(([k,l])=>(
               <Chip key={k} on={cadVista===k} onClick={()=>setCadVista(k)}>{l}</Chip>
             ))}
           </div>
@@ -7442,6 +7611,10 @@ export default function App(){
             nomesCaixas={caixasDe(ofInvest,ajustes,{}).caixas.map(c=>c.nome)}
             onCarteiras={salvarCarteiras} onIgnorar={ignorarToken} onModoToken={modoToken}
             onPedirSync={pedirSync} pedindoSync={pedindoSync} onConfirmar={setConfirmar} isMobile={isMobile}/>
+        )}
+        {tela==="cad"&&cadVista==="avisos"&&(
+          <CadAvisos metas={metas} onMetas={salvarMetas} mesRef={mesRef} status={ofStatus} avisos={tgAvisos}
+            ajustes={ajustes} isMobile={isMobile}/>
         )}
         {tela==="cad"&&cadVista==="cartoes"&&(
           <div className={cn(CARTAO_E2,"max-w-[720px]")}>

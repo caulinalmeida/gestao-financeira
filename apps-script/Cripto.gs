@@ -516,6 +516,7 @@ function sincronizarCriptoAgora(lista) {
     garantirAbas();
     var st = _crStatus(function () { return sincronizarCripto(lista); });
     statusGravar(st);
+    _tgAvisarFalhas(st);
     return st.cripto_resumo ? st.cripto_resumo + (st.cripto_erro ? '\n⚠️ ' + st.cripto_erro : '')
                             : '❌ ' + st.cripto_erro;
   } finally {

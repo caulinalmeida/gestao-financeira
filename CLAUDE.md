@@ -17,7 +17,7 @@ App web de controle financeiro doméstico para duas pessoas (Caulin e Luanna) qu
 - **Tailwind v4 + shadcn/ui** (componentes vendorizados em `src/components/ui/`, JSX puro)
 - A UI está **em migração**: tela migrada usa Tailwind, tela não migrada usa inline style. Os dois convivem de propósito e leem a **mesma paleta** — ver "Estilo visual"
 - Sem roteador — navegação por state (`tela`, `cadVista`, `mesRef`)
-- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?), **Investimentos** (como está o patrimônio? O hub do E3: patrimônio por classe, risco e posições; mercado e aporte entram nas próximas histórias) e **Cadastros** (plano, categorias e dicionário, pessoas, caixas, carteiras, cartões, conexão). Barra lateral no desktop, barra de baixo com as seis primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
+- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?), **Investimentos** (como está o patrimônio? O hub do E3: patrimônio por classe, risco e posições; mercado e aporte entram nas próximas histórias) e **Cadastros** (plano, categorias e dicionário, pessoas, caixas, carteiras, cartões, avisos, conexão). Barra lateral no desktop, barra de baixo com as seis primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
 
 ## Estrutura de arquivos
 
@@ -81,7 +81,7 @@ O app faz `clear + append` total do que é dele; o Apps Script faz o mesmo do qu
 | Aba | Escritor |
 |---|---|
 | `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS`, `CRIPTO_CARTEIRAS`, `PATRIMONIO_MANUAL` | **o app** |
-| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV`, `CR_POSICOES`, `CR_PRECOS`, `CR_HIST`, `MERCADO`, `CR_MOV` | **o Apps Script** |
+| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV`, `CR_POSICOES`, `CR_PRECOS`, `CR_HIST`, `MERCADO`, `CR_MOV`, `TG_AVISOS` | **o Apps Script** |
 
 Exceção controlada e única: a chave `pedido_sync` em `OF_STATUS` é escrita pelo app (botão "Atualizar agora") e lida/limpa pelo Apps Script.
 
@@ -290,10 +290,11 @@ Key | Dono | Parcelas | Obs | Categoria
 
 **OF_AJUSTES** (as decisões do usuário; só linha que ele efetivamente tocou)
 ```
-tipo | ref_id | dono | classificacao | obs | ignorada | mes_ref_override | apelido | fingerprint
+tipo | ref_id | dono | classificacao | obs | ignorada | mes_ref_override | apelido | fingerprint | tg_em
 ```
 `tipo` é `TX` (ref_id = id da transação) ou `CARTAO` (ref_id = account_id, usa `apelido`).
 O `fingerprint` religa o ajuste quando o Pluggy troca o id da transação — ele deleta e recria quando data, descrição ou valor mudam.
+`tg_em` (E3-H8) é a hora da decisão do Telegram que o app aplicou; vazio quer dizer decidido no app.
 
 ### Abas do Apps Script
 
@@ -366,6 +367,12 @@ mov_id | data | ativo | tipo | qtd | valor_brl | valor_usd | fonte | origem | re
 ```
 `tipo` é `APORTE`/`RESGATE` (o R$ que entrou e saiu da corretora), `COMPRA`, `VENDA`, `TAXA`, `ENTRADA` ou `SAIDA`.
 `fonte` é `BINANCE`, `DELTA` ou `MANUAL`. Tudo em texto (notação JS na quantidade).
+
+**TG_AVISOS** (E3-H8: cada compra avisada no Telegram e o que foi decidido lá)
+```
+tx_id | fingerprint | account_id | mes_ref | data | descricao | valor | parcela | message_id | enviado_em | dono | obs | ignorada | decidido_em | estado | atualizado_em
+```
+`estado` é `ENVIADA` (sem decisão), `DECIDIDA` (pelo Telegram) ou `NO_APP` (decidida no app, e a mensagem perdeu os botões). Guarda 120 dias.
 
 **PATRIMONIO_MANUAL** (o que é pontual e não tem leitura automática: LP, ativo sem preço, bolsa sem Open Finance)
 ```
@@ -536,6 +543,27 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 - Recompensa de stake líquido (JitoSOL) não gera transação: está no preço do token. Compra feita na Binance só
   aparece quando sai para a carteira (ENTRADA pelo mercado do dia).
 
+### Avisos no Telegram (E3-H8)
+- `Telegram.gs`. Quatro avisos, ligados em **Cadastros › Avisos** (aba `METAS`, tipo `AVISO`; sem linha vale o padrão
+  `TG_PADRAO` = `AVISO_PADRAO` do app, conferidos pelo QA): **compra nova** no cartão (`COMPRAS` 1 só as que o dicionário
+  não conhece, 2 todas, 0 desliga), **falha** de sync (uma vez por erro, sem contar número, e "voltou"), **mudança de
+  zona** (com folga de 2 pontos de percentil na borda) e **queda** do dia só de preço (`QUEDA` %, às 23h). A banda entra
+  quando a política estiver cadastrada.
+- **A compra nova** sai no sync, depois de gravar a fatura, num try próprio (`telegram_erro`/`telegram_resumo` no
+  `OF_STATUS`). Não avisa parcela 2+ (compra antiga), pagamento, estorno, data futura nem anterior a `TG_INICIO`
+  (propriedade, gravada no primeiro sync: 3 dias antes). No máximo 15 por sync; das 22h às 7h sem som. Quando o Pluggy
+  recria a transação com outro id, o aviso segue para o id novo (mesma conta e valor, até 5 dias).
+- **A decisão atravessa sem quebrar a regra de um escritor:** o toque (dono, Ignorar) e a resposta à mensagem (vira
+  `obs`) vão para o `TG_AVISOS`, do Apps Script. O app relê o `TG_AVISOS` no carregamento e a cada conferência sem F5,
+  e `aplicarTelegram` leva a decisão para o `OF_AJUSTES` com a hora em `tg_em`. O Telegram só decide o que o app não
+  decidiu (o bot responde "mude por lá"); entre dois toques, vale o mais novo. Classificada no app, a mensagem perde os
+  botões no sync seguinte.
+- **Recebimento:** o mesmo Web App do Pluggy, `doPost` com `?tg=<TG_WEBHOOK_TOKEN>`, só do `TELEGRAM_CHAT_ID`, e o
+  `update_id` guardado para o reenvio não contar duas vezes. O Web App responde POST com 302; se o `estadoTelegram()`
+  mostrar erro de entrega, `TG_MODO = POLL` passa a ler por `getUpdates` no poller de 5 min (e `configurarTelegram()`
+  desliga o webhook). Mudou o `Telegram.gs`: `clasp update-deployment`, como no webhook do Pluggy.
+- No bot, `/pendentes` lista as compras sem dono.
+
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms
 - Ambos fazem **clear + append completo** das abas relevantes — apagam tudo e reescrevem do zero, iterando por todos os meses em memória. Intencional pela simplicidade; pode ficar lento com muito histórico (ok até uns 2-3 anos, considerar otimizar depois)
@@ -566,6 +594,7 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 | `criarGatilhos()` | Liga o sync diário de rede (6h), o poller de 5 min (webhook + botão do app) e a foto da cripto às 23h |
 | `atualizarMercadoAgora()` | Só o mercado: relê a Coin Metrics e reescreve `MERCADO` |
 | `simularMovimentos(desde)` | As regras da H7 contra as transações reais desde outra data, sem gravar (só tipo, ativo, valor) |
+| `configurarTelegram()` / `estadoTelegram()` / `testarTelegram()` | Liga o webhook do bot no Web App / o estado do webhook e do `TG_AVISOS` / uma mensagem de teste |
 | `importarHistoricoCripto(linhas, parte)` | Grava o ledger do histórico no `CR_MOV` (chamado por `node scripts/cripto-historico.cjs --importar`) |
 | `sincronizarCriptoAgora(carteiras?)` | Só a cripto (`CR_POSICOES`, `CR_PRECOS`, `CR_HIST`). Sem parâmetro, lê `CRIPTO_CARTEIRAS` |
 | `simularLimpezaHistorico()` / `limparHistorico()` | Apaga tudo anterior a `MES_MINIMO` (**app fechado**, ver `Limpeza.gs`) |

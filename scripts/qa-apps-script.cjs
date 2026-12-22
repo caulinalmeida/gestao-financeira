@@ -931,7 +931,7 @@ console.log('\n=== 15. Histórico de custo da cripto (CR_MOV, E3-H6) ===');
   const hc = fs.readFileSync(path.join(DIR, 'CriptoHistorico.gs'), 'utf8');
   ok('o import só escreve no CR_MOV, com lock', !/_gravarObjetos\((?!ABA_CR_MOV)/.test(hc) && /LockService/.test(hc));
   ok('garantirAbas cria o CR_MOV', /aba\(ABA_CR_MOV,\s*COLS_CR_MOV\)/.test(fs.readFileSync(path.join(DIR, 'Sheets.gs'), 'utf8')));
-  ok('o snapshot do modo local leva o CR_MOV', /'CR_MOV'\]/.test(fs.readFileSync(path.join(DIR, 'Diagnostico.gs'), 'utf8')));
+  ok('o snapshot do modo local leva o CR_MOV', /'CR_MOV'[,\]]/.test(fs.readFileSync(path.join(DIR, 'Diagnostico.gs'), 'utf8')));
 }
 
 console.log('\n=== 16. Ledger offline (scripts/cripto-historico.cjs) ===');
@@ -1051,6 +1051,124 @@ console.log('\n=== 17. Movimentos das carteiras (E3-H7) ===');
   const mv = fs.readFileSync(path.join(DIR, 'Movimentos.gs'), 'utf8');
   ok('os movimentos só escrevem no CR_MOV e o cursor anda depois de gravar', !/_gravarObjetos\((?!ABA_CR_MOV)/.test(mv) && mv.indexOf('salvar.forEach') > mv.indexOf('_gravarObjetos(ABA_CR_MOV'));
   ok('o início dos movimentos é o dia seguinte ao ledger do histórico', S.CR_MOV_INICIO === '2026-12-06T00:00:00Z');
+}
+
+// ── 18. Telegram (E3-H8) ────────────────────────────────────────────────────
+// IDs, nomes e valores FICTÍCIOS: o repositório é público.
+console.log('\n=== 18. Telegram ===');
+{
+  const S = sandbox;
+  eq('R$ no formato BR', S._tgBRL(1234.5) + ' ' + S._tgBRL(-9.9), 'R$ 1.234,50 −R$ 9,90');
+  eq('dia com a semana', S._tgDia('2026-12-20'), 'dom 20/12');
+  eq('mês da fatura', S._tgMes('2027-01'), 'jan/27');
+  eq('HTML escapado (descrição é texto do banco)', S._tgEsc('A<b>&'), 'A&lt;b&gt;&amp;');
+  eq('padrão dos avisos sem linha na METAS', JSON.stringify(S._tgConfig([], '2027-01')), JSON.stringify({ COMPRAS: 1, FALHA: 1, ZONA: 1, QUEDA: 10 }));
+  eq('AVISO da METAS: vigência e zero desliga', JSON.stringify(S._tgConfig([
+    { tipo: 'AVISO', chave: 'COMPRAS', valor: '2', mes_inicio: '', mes_fim: '' },
+    { tipo: 'AVISO', chave: 'COMPRAS', valor: '0', mes_inicio: '2027-03', mes_fim: '' },
+    { tipo: 'AVISO', chave: 'QUEDA', valor: '7,5', mes_inicio: '', mes_fim: '' }], '2027-01')), JSON.stringify({ COMPRAS: 2, FALHA: 1, ZONA: 1, QUEDA: 7.5 }));
+  const appSrc8 = fs.readFileSync(path.join(__dirname, '..', 'src', 'App.jsx'), 'utf8');
+  const mPad = appSrc8.match(/const AVISO_PADRAO=(\{[^}]*\})/);
+  ok('o padrão do app (AVISO_PADRAO) é o mesmo do Apps Script (TG_PADRAO)',
+     mPad && JSON.stringify(eval('(' + mPad[1] + ')')) === JSON.stringify(S.TG_PADRAO), mPad && mPad[1]);
+
+  const dict = S._tgDictDono([['IFOOD', 'Dividido', '', '', ''], ['POSTO', '', '', '', 'Carro'], ['PADARIA', '', '', '', '']]);
+  eq('dicionário: entrada só de categoria não decide dono; legado sem nada é Caulin', JSON.stringify(dict.map(d => d.key + '=' + d.dono)), JSON.stringify(['IFOOD=Dividido', 'PADARIA=Caulin']));
+
+  const T = (id, o) => Object.assign({ pluggy_tx_id: id, account_id: 'acc', tipo: 'COMPRA', data: '2026-12-20', descricao: 'LOJA ' + id,
+    valor: 50, parcela_num: '', parcela_total: '', mes_ref: '2027-01', fingerprint: 'fp-' + id }, o || {});
+  const txs = [T('a'), T('b', { descricao: 'IFOOD *X' }), T('c', { parcela_num: 3, parcela_total: 10, descricao: 'SAMSUNG 03/10' }),
+    T('d', { tipo: 'PAGAMENTO', valor: -900 }), T('e', { tipo: 'ESTORNO', valor: -20 }), T('f', { data: '2026-12-01' }),
+    T('g', { data: '2027-01-15' }), T('h'), T('i', { parcela_num: 1, parcela_total: 3, valor_total: 150 }), T('j', { fingerprint: 'fp-velho' })];
+  const ctx = { transacoes: txs, avisos: [{ tx_id: 'velho', fingerprint: 'fp-velho', estado: 'ENVIADA', data: '2026-12-19', account_id: 'acc', valor: '999' }],
+    ajustes: { h: { dono: 'Caulin', tg_em: '' } }, ajustesFp: {}, dict, modo: 1, inicio: '2026-12-17', hoje: '2026-12-22' };
+  const p = S._tgPlanejarCompras(ctx);
+  eq('avisa só a compra nova: sem parcela antiga, pagamento, estorno, data fora, já decidida no app ou repetida pelo fingerprint',
+    p.novas.map(t => t.pluggy_tx_id).join(), 'a,i');
+  eq('COMPRAS 2: também a que o dicionário conhece', S._tgPlanejarCompras(Object.assign({}, ctx, { modo: 2 })).novas.map(t => t.pluggy_tx_id).join(), 'a,b,i');
+  eq('linha do aviso: descrição sem o sufixo e a parcela', (a => a.descricao + ' · ' + a.parcela)(S._tgAvisoDe(T('k', { descricao: 'LOJA 01/03', parcela_num: 1, parcela_total: 3, valor_total: 150 }))), 'LOJA · 1/3 de R$ 150,00');
+
+  const troca = S._tgPlanejarCompras({ transacoes: [T('novo', { valor: 77, data: '2026-12-21', descricao: 'OUTRA DESCRICAO', fingerprint: 'fp-n' })],
+    avisos: [{ tx_id: 'antigo', fingerprint: 'fp-a', account_id: 'acc', valor: '77', data: '2026-12-19', estado: 'DECIDIDA' }],
+    ajustes: {}, ajustesFp: {}, dict: [], modo: 1, inicio: '2026-12-01', hoje: '2026-12-22' });
+  eq('o Pluggy recriou a transação: o aviso segue para o id novo, sem mensagem nova', troca.trocas.length + ' ' + troca.novas.length, '1 0');
+
+  const limpa = S._tgPlanejarCompras({ transacoes: [], avisos: [
+    { tx_id: 'x1', estado: 'ENVIADA', descricao: 'LOJA' }, { tx_id: 'x2', estado: 'ENVIADA', descricao: 'IFOOD' },
+    { tx_id: 'x3', estado: 'DECIDIDA', descricao: 'LOJA' }, { tx_id: 'x4', estado: 'ENVIADA', descricao: 'LOJA' }],
+    ajustes: { x1: { dono: 'Luanna', tg_em: '' }, x3: { dono: 'Caulin', tg_em: '' } }, ajustesFp: {}, dict, modo: 1, inicio: '2026-12-01', hoje: '2026-12-22' });
+  eq('decidida no app (ou o dicionário aprendeu): a mensagem perde os botões', limpa.limpar.map(a => a.tx_id).join(), 'x1,x2');
+
+  const UUID = '0b2c7d1e-1111-4222-8333-944455556666';
+  const av = { tx_id: UUID, account_id: 'acc', data: '2026-12-20', descricao: 'LOJA', valor: '50', estado: 'ENVIADA', dono: 'Dividido', ignorada: 'FALSE', message_id: '55' };
+  const tec = S._tgTeclado(av, S._tgDonos(['Rafael', 'Um Nome Muito Comprido Demais Pra Caber']));
+  const cbs = [].concat.apply([], tec.inline_keyboard).filter(b => b.callback_data);
+  ok('callback_data cabe nos 64 bytes do Telegram', cbs.every(b => S._tgBytes(b.callback_data) <= 64));
+  eq('botões: casal, Dividido, terceiros; o escolhido com ✓; nome comprido fica fora', cbs.map(b => b.text).join(), 'Caulin,✓ Dividido,Luanna,Rafael,Ignorar');
+  eq('callback lido de volta', JSON.stringify(S._tgLerCallback('d|' + UUID + '|Rafael')), JSON.stringify({ acao: 'dono', txId: UUID, dono: 'Rafael' }));
+  ok('mensagem diz o que é, quanto, quando e a fatura', /LOJA[\s\S]*R\$ 50,00 · dom 20\/12[\s\S]*fatura de jan\/27/.test(S._tgTextoCompra(Object.assign({}, av, { mes_ref: '2027-01' }), 'Black')));
+
+  const pc = (u, ajs) => {
+    const avisos = [Object.assign({}, av, { dono: '' })];
+    const r = S._tgProcessar(u, { chatId: '42', avisos, ajustes: ajs || {}, ajustesFp: {}, donos: S._tgDonos([]), cartoes: {}, agora: '2026-12-21T12:00:00.000Z' });
+    return { r, a: avisos[0] };
+  };
+  const cq = (data, chat) => ({ update_id: 1, callback_query: { id: 'q', data, message: { message_id: 55, chat: { id: chat || 42 } } } });
+  let x = pc(cq('d|' + UUID + '|Luanna'));
+  eq('toque no botão: decide, responde primeiro e edita a mensagem', [x.a.dono, x.a.estado, x.a.decidido_em, x.r.chamadas.map(c => c.metodo).join()].join('|'),
+    'Luanna|DECIDIDA|2026-12-21T12:00:00.000Z|answerCallbackQuery,editMessageText');
+  x = pc(cq('d|' + UUID + '|Luanna'), { [UUID]: { dono: 'Caulin', tg_em: '' } });
+  ok('já decidida no app: não muda e diz onde mudar', x.a.dono === '' && x.a.estado === 'NO_APP' && /no app como Caulin/.test(x.r.chamadas[0].payload.text));
+  x = pc(cq('d|' + UUID + '|Luanna'), { [UUID]: { dono: 'Caulin', tg_em: '2026-12-21T10:00:00.000Z' } });
+  eq('decidida antes pelo próprio Telegram: o novo toque vale', x.a.dono, 'Luanna');
+  x = pc(cq('d|' + UUID + '|Luanna', 999));
+  eq('outro chat: ignorado', x.r.chamadas.length + (x.r.mudou ? 1 : 0), 0);
+  x = pc(cq('i|' + UUID));
+  eq('Ignorar', x.a.ignorada, 'TRUE');
+  x = pc({ update_id: 2, message: { message_id: 70, chat: { id: 42 }, text: 'presente da Julia', reply_to_message: { message_id: 55 } } });
+  eq('responder a mensagem anota a obs e reage', [x.a.obs, x.a.estado, x.r.chamadas.map(c => c.metodo).join()].join('|'), 'presente da Julia|DECIDIDA|editMessageText,setMessageReaction');
+  x = pc({ update_id: 3, message: { message_id: 71, chat: { id: 42 }, text: '/pendentes' } });
+  ok('/pendentes lista as sem dono', /LOJA/.test(x.r.chamadas[0].payload.text));
+  x = pc({ update_id: 4, message: { message_id: 72, chat: { id: 42 }, text: 'oi' } });
+  ok('texto solto: explica como usar, sem mexer em nada', !x.r.mudou && /Toque em quem paga/.test(x.r.chamadas[0].payload.text));
+
+  let f = S._tgPlanoFalhas({ ultimo_erro: '', cripto_erro: '2 de 4 carteiras falharam' }, {});
+  eq('falha nova: avisa uma vez', f.mensagens.length, 1);
+  const f2 = S._tgPlanoFalhas({ cripto_erro: '3 de 4 carteiras falharam' }, f.estado);
+  eq('o mesmo erro com outro número: não repete', f2.mensagens.length, 0);
+  const f3 = S._tgPlanoFalhas({ cripto_erro: '', invest_erro: '' }, f.estado);
+  ok('passou: avisa que voltou', f3.mensagens.length === 1 && /voltou/.test(f3.mensagens[0]) && !f3.estado.cripto_erro);
+  eq('chave ausente do status não conta como voltou', S._tgPlanoFalhas({ ultimo_erro: '' }, f.estado).mensagens.length, 0);
+
+  let z = S._tgPlanoZonas([{ ativo: 'BTC', p1: '30', mediana: '1.41' }], {});
+  eq('zona: a primeira leitura só guarda', z.mensagens.length + ' ' + z.estado.BTC, '0 barata');
+  eq('zona: p36 com folga de 2 não avisa', S._tgPlanoZonas([{ ativo: 'BTC', p1: '36' }], z.estado).mensagens.length, 0);
+  const z2 = S._tgPlanoZonas([{ ativo: 'BTC', p1: '40', mediana: '0.5' }], z.estado);
+  ok('zona: p40 avisa barata → neutra, com a mediana', z2.mensagens.length === 1 && /barata → <b>neutra<\/b> \(p40\)/.test(z2.mensagens[0]) && /\+50,0%/.test(z2.mensagens[0]));
+
+  const q = S._tgQuedas(
+    [{ chain: 'solana', token: 'nativo', simbolo: 'SOL', valor_brl: '880' }, { chain: 'solana', token: 'jup', simbolo: 'JUP', valor_brl: '5' },
+     { chain: 'btc', token: 'nativo', simbolo: 'BTC', valor_brl: '1000' }],
+    [{ data: '2026-12-22', chain: 'solana', token: 'nativo', preco_brl: '880' }, { data: '2026-12-21', chain: 'solana', token: 'nativo', preco_brl: '1000' },
+     { data: '2026-12-20', chain: 'solana', token: 'nativo', preco_brl: '2000' },
+     { data: '2026-12-22', chain: 'solana', token: 'jup', preco_brl: '1' }, { data: '2026-12-21', chain: 'solana', token: 'jup', preco_brl: '2' },
+     { data: '2026-12-22', chain: 'btc', token: 'nativo', preco_brl: '99' }, { data: '2026-12-21', chain: 'btc', token: 'nativo', preco_brl: '100' },
+     { data: '2026-12-22', chain: 'fx', token: 'USDBRL', preco_brl: '6' }], '2026-12-22', 10);
+  eq('queda do dia: contra o último dia antes de hoje; o que pesa menos de 1% fica fora', q.itens.map(a => a.simbolo + ' ' + a.var.toFixed(3) + ' ' + a.delta.toFixed(0)).join(), 'SOL -0.120 -120');
+
+  const wh = fs.readFileSync(path.join(DIR, 'Webhook.gs'), 'utf8');
+  ok('o doPost manda o Telegram (?tg=) para o telegramWebhook antes do Pluggy', /e\.parameter\.tg !== undefined\) return telegramWebhook\(e\)/.test(wh));
+  const props8 = {};
+  sandbox.PropertiesService = { getScriptProperties: () => ({ getProperty: k => props8[k] || null, setProperty: (k, v) => { props8[k] = v; } }) };
+  const rTg = S.doPost({ parameter: { tg: 'errado' }, postData: { contents: '{"update_id":9}' } });
+  ok('token errado: responde e não processa', rTg && rTg.texto === 'ok' && !props8.TG_ULT_UPDATE);
+  const tgSrc = fs.readFileSync(path.join(DIR, 'Telegram.gs'), 'utf8');
+  ok('nenhum token de bot no código', !/\d{8,10}:[A-Za-z0-9_-]{30,}/.test(tgSrc));
+  ok('só o Telegram.gs escreve no TG_AVISOS', arquivos.filter(a => /_gravarObjetos\(ABA_TG_AVISOS/.test(fs.readFileSync(path.join(DIR, a), 'utf8'))).join() === 'Telegram.gs');
+  ok('o Telegram.gs não escreve no OF_AJUSTES (é do app)', !/_gravarObjetos\(ABA_AJUSTES|escreverLinhas\(/.test(tgSrc));
+  const sy = fs.readFileSync(path.join(DIR, 'Sync.gs'), 'utf8');
+  ok('compras avisadas depois de gravar a fatura, em try próprio', /try \{ tg = avisarComprasNovas\(transacoes\)/.test(sy) && sy.indexOf('avisarComprasNovas(') > sy.indexOf('gravarTransacoes(transacoes'));
+  ok('OF_AJUSTES ganhou tg_em no fim (as colunas antigas não mudam)', S.COLS_AJUSTES[9] === 'tg_em' && S.COLS_AJUSTES[8] === 'fingerprint');
 }
 
 console.log('\n' + '='.repeat(52));

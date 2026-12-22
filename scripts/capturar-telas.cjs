@@ -29,7 +29,8 @@ const NAVEGADORES = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ];
 // As seções do App (SECOES + Cadastros); o id vai no parâmetro `tela`.
-const TELAS = ['mes', 'pagar', 'lanc', 'plano', 'futuro', 'invest', 'cad'];
+// GF_TELAS="cad&cad=avisos" fotografa só essas (separadas por vírgula).
+const TELAS = process.env.GF_TELAS ? process.env.GF_TELAS.split(',') : ['mes', 'pagar', 'lanc', 'plano', 'futuro', 'invest', 'cad'];
 const TAMANHOS = [
   { nome: 'desktop', w: 1440, h: 900 },
   { nome: 'desktop-inteira', w: 1440, h: 900, inteira: true },
@@ -133,7 +134,7 @@ async function main() {
           await dormir(400);
         }
         const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
-        fs.writeFileSync(path.join(pasta, `${tela}-${t.nome}.png`), Buffer.from(data, 'base64'));
+        fs.writeFileSync(path.join(pasta, `${tela.replace(/[^a-z0-9]+/gi, '-')}-${t.nome}.png`), Buffer.from(data, 'base64'));
         n++;
       }
     }

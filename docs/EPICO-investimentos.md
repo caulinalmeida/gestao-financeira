@@ -52,8 +52,8 @@ história.**
 | H4 | "Onde coloco este aporte" (`sugerirAporte`) | ✅ 22/12: publicada e validada |
 | H5 | Leituras de mercado e "o que fazer hoje" (`Mercado.gs`) | ✅ 22/12 |
 | H6 | Custo e histórico (reconstrução offline, custo médio) | ✅ 22/12 |
-| H7 | Movimentos daqui para a frente e lucro realizado | 🔄 22/12: publicada, aguardando a validação |
-| H8 | Avisos no Telegram | — |
+| H7 | Movimentos daqui para a frente e lucro realizado | ✅ 22/12 |
+| H8 | Avisos no Telegram (compras novas com botões, falha, zona, queda) | 🔄 22/12: publicada, aguardando a validação |
 | H9 | Bolsa (só quando houver conta) | — |
 
 ### O que cada uma entrega
@@ -115,7 +115,9 @@ swap ou recompensa de stake. A seção "Vendas e lucro" mostra o resultado em R$
 - um ativo muda de zona;
 - um ativo sai da banda;
 - um ativo cai forte num dia;
-- o sync falha.
+- o sync falha;
+- **(pedido na abertura da H8)** chega uma compra nova no cartão. A mensagem traz o que é, o valor, o dia, o cartão
+  e a fatura, com botões de quem paga; responder a mensagem com um texto vira a observação. A decisão vale no app.
 
 A mesma mensagem não sai duas vezes. A configuração dos alertas (quais ligar, o limite de queda num dia, o histórico do que foi enviado) fica em **Cadastros**, não na tela Investimentos.
 
@@ -203,4 +205,8 @@ Daí a decisão abaixo: do lado da venda, a zona fala de risco, e quem manda rea
 | 22/12/2026 | H7: o que chega de fora entra pelo valor de mercado do dia | O caso comum é o saque da Binance logo depois da compra; o export da Binance não é lido automaticamente (precisaria de chave de API da corretora) |
 | 22/12/2026 | H7: a leitura começa em 06/12/2026, o dia seguinte ao ledger | Antes disso o custo já está no ledger da H6; ler de novo contaria duas vezes |
 | 22/12/2026 | H6: a troca de 05/12/2026 entra como ajuste inferido (`cripto-ajustes.csv`) | O Transaction History da Binance parou em fev/2026; depósitos e saque daquele dia dizem quanto entrou e saiu |
+| 22/12/2026 | H8: a decisão do Telegram vai para `TG_AVISOS` (do Apps Script) e o app a aplica no `OF_AJUSTES` | O `OF_AJUSTES` é do app; o webhook escrever lá quebraria a regra de um escritor por aba. A coluna `tg_em` do ajuste guarda a hora da decisão aplicada |
+| 22/12/2026 | H8: o Telegram só decide o que o app não decidiu; entre dois toques vale o último | Sem hora no ajuste do app, não dá para saber quem veio depois. Classificou no app, o bot responde "mude por lá" |
+| 22/12/2026 | H8: por padrão, só as compras que o dicionário não conhece | As conhecidas já se classificam sozinhas. Cadastros › Avisos troca para todas ou desliga |
+| 22/12/2026 | H8: o aviso de banda fica para quando a política estiver cadastrada | Sem ALOC não há banda. A política entra no fim do épico |
 | 22/12/2026 | Existe um piso em zona de compra (`PISO` na `METAS`), e o valor é cadastro | Com a cripto acima do alvo, o rebalanceamento puro nunca compra, nem na zona mais barata. O piso garante uma parte do aporte nela enquanto estiver barata. Ele escolheu o valor no mockup, que simulava 0, 20 e 40% |

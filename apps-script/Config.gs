@@ -108,7 +108,10 @@ var COLS_STATUS = ['chave','valor'];
 // Por isso o script garante o cabeçalho aqui e nunca mais toca no conteúdo.
 var COLS_AJUSTES = [
   'tipo','ref_id','dono','classificacao','obs','ignorada',
-  'mes_ref_override','apelido','fingerprint'
+  'mes_ref_override','apelido','fingerprint',
+  // E3-H8: a hora da decisão do Telegram que o app aplicou (TG_AVISOS.decidido_em).
+  // Vazio = decidido no app. É o que deixa um segundo toque no Telegram valer.
+  'tg_em'
 ];
 
 // Terceiros que usam o cartão do casal. Cadastro, para o mesmo nome escrito de

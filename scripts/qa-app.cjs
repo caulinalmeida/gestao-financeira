@@ -97,6 +97,8 @@ const alvos = [
   'function rowToCrMov(', 'function custoMedioCripto(', 'function resultadoCripto(', 'function resultadoPorCaixa(',
   // E3-H7 (vendas e a cripto no aporte)
   'function criptoNoPeriodo(',
+  // E3-H8 (Telegram)
+  'function rowToTgAviso(', 'function aplicarTelegram(', 'const AVISO_PADRAO=', 'function configAvisos(', 'function definirAviso(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -254,7 +256,7 @@ ok('só apelido NÃO é vazio', ctx.ajusteVazio({ tipo: 'CARTAO', refId: 'x', ap
 console.log('\n=== 9. Ida e volta na planilha ===');
 const a = { tipo: 'TX', refId: 'tx-9', dono: 'Luanna', classificacao: 'PARCELADO',
             obs: 'viagem', ignorada: true, mesRefOverride: '2026-09', apelido: '',
-            fingerprint: 'X|1|2026-01-01' };
+            fingerprint: 'X|1|2026-01-01', tgEm: '' };
 const volta = ctx.rowToAjuste(ctx.ajusteToRow(a));
 eq('ajuste sobrevive à ida e volta', volta, a);
 
@@ -2150,6 +2152,44 @@ console.log('\n=== 38. Vendas, lucro e a cripto no aporte ===');
   const sug = { destinos: [{ chave: 'CRIPTO', nome: 'Cripto', valor: 1000 }] };
   eq('entrou: a cripto pelo CR_MOV', JSON.stringify(ctx.entrouNoAporte(sug, {}, { caixas: [] }, {}, { aplicado: 3000, resgatado: 150 })[0]),
     JSON.stringify({ chave: 'CRIPTO', nome: 'Cripto', sugerido: 1000, aplicado: 3000, resgatado: 150, entrou: 2850 }));
+}
+
+// ── 39. Telegram: a decisão chega nos ajustes (E3-H8) ───────────────────────
+console.log('\n=== 39. Telegram: a decisão chega nos ajustes ===');
+{
+  const R = (tx, dono, obs, ign, em, estado) => ['tx-' + tx, 'FP' + tx, 'acc', '2027-01', '2026-12-20', 'LOJA ' + tx, '129.9', '',
+    '55', '2026-12-21T03:00:00.000Z', dono || '', obs || '', ign ? 'TRUE' : 'FALSE', em || '', estado || 'ENVIADA', ''];
+  const a1 = ctx.rowToTgAviso(R(1, 'Dividido', 'presente', false, '2026-12-21T10:00:00.000Z', 'DECIDIDA'));
+  eq('linha do TG_AVISOS lida', JSON.stringify([a1.txId, a1.valor, a1.dono, a1.obs, a1.ignorada, a1.estado]),
+    JSON.stringify(['tx-1', 129.9, 'Dividido', 'presente', false, 'DECIDIDA']));
+  const sem = ctx.rowToTgAviso(R(2));
+  eq('sem decisão: não mexe em nada (mesmo objeto)', ctx.aplicarTelegram({}, [sem]).n, 0);
+  const r = ctx.aplicarTelegram({}, [a1]);
+  const aj = r.mapa['TX:tx-1'];
+  eq('decisão do Telegram vira ajuste com dono, obs e a hora (tgEm)', JSON.stringify([r.n, aj.dono, aj.obs, aj.ignorada, aj.fingerprint, aj.tgEm]),
+    JSON.stringify([1, 'Dividido', 'presente', false, 'FP1', '2026-12-21T10:00:00.000Z']));
+  eq('aplicada de novo: nada muda', ctx.aplicarTelegram(r.mapa, [a1]).n, 0);
+  const a1b = { ...a1, dono: 'Luanna', decididoEm: '2026-12-21T11:00:00.000Z' };
+  eq('segundo toque, mais novo: vale o último', ctx.aplicarTelegram(r.mapa, [a1b]).mapa['TX:tx-1'].dono, 'Luanna');
+  const doApp = { 'TX:tx-1': { tipo: 'TX', refId: 'tx-1', dono: 'Caulin', obs: '', ignorada: false, tgEm: '' } };
+  eq('o app decidiu antes: o Telegram não passa por cima', ctx.aplicarTelegram(doApp, [a1]).n, 0);
+  const soObs = { 'TX:tx-1': { tipo: 'TX', refId: 'tx-1', dono: '', obs: '', ignorada: false, mesRefOverride: '2027-02', tgEm: '' } };
+  eq('ajuste do app sem dono (só o mês): o Telegram completa e o mês fica', (m => m.dono + '|' + m.mesRefOverride)(ctx.aplicarTelegram(soObs, [a1]).mapa['TX:tx-1']), 'Dividido|2027-02');
+  const ign = ctx.rowToTgAviso(R(3, '', '', true, '2026-12-21T10:00:00.000Z', 'DECIDIDA'));
+  eq('Ignorar no Telegram: ignorada no app', ctx.aplicarTelegram({}, [ign]).mapa['TX:tx-3'].ignorada, true);
+  const soAnot = ctx.rowToTgAviso(R(4, '', 'farmácia da mãe', false, '2026-12-21T10:00:00.000Z', 'DECIDIDA'));
+  eq('só a anotação: obs sem dono (a compra segue nova para escolher o dono)', (m => [m.dono, m.obs].join('|'))(ctx.aplicarTelegram({}, [soAnot]).mapa['TX:tx-4']), '|farmácia da mãe');
+  eq('tgEm vai para a coluna J e volta', ctx.rowToAjuste(ctx.ajusteToRow(aj)).tgEm, '2026-12-21T10:00:00.000Z');
+  const lin = ctx.mergeFatura([{ id: 'tx-1', nome: 'LOJA 1', mesRef: '2027-01', valor: 129.9, fingerprint: 'FP1', natureza: 'COMPRA' }], r.mapa, [], [], {});
+  eq('na fatura: deixa de ser nova e o dono é o do Telegram', [lin[0].isNew, lin[0].dono].join('|'), 'false|Dividido');
+
+  eq('avisos: o padrão sem nenhuma linha', JSON.stringify(ctx.configAvisos([], '2027-01')), JSON.stringify({ COMPRAS: 1, FALHA: 1, ZONA: 1, QUEDA: 10 }));
+  const metas = ctx.definirAviso(ctx.definirAviso([{ tipo: 'AVISO', chave: 'QUEDA', valor: 8, mesInicio: '', mesFim: '' }], 'QUEDA', 12), 'COMPRAS', 0);
+  eq('definirAviso troca a linha (uma por chave) e zero desliga', JSON.stringify(ctx.configAvisos(metas, '2027-01')), JSON.stringify({ COMPRAS: 0, FALHA: 1, ZONA: 1, QUEDA: 12 }));
+  eq('AVISO com zero não é erro no editor', ctx.avisosMetas(metas).length, 0);
+  eq('AVISO com chave desconhecida é aviso', ctx.avisosMetas([{ tipo: 'AVISO', chave: 'XYZ', valor: 1 }]).length, 1);
+  ok('o app lê TG_AVISOS no carregamento e na releitura sem F5', (src.match(/TG_AVISOS!A2:P/g) || []).length === 2);
+  ok('o app não escreve no TG_AVISOS (é do Apps Script)', !/sheets(Append|Clear|Update)\("TG_AVISOS/.test(src));
 }
 
 console.log('\n' + '='.repeat(52));

@@ -160,6 +160,7 @@ function atualizarMercado() {
   });
   if (!resumo.length) throw new Error(erros.join(' | '));
   _gravarObjetos(ABA_MERCADO, COLS_MERCADO, linhas, COLS_MERCADO.filter(function (c) { return c !== 'atualizado_em'; }), []);
+  _tgAvisarZonas(linhas);   // E3-H8: só avisa o que mudou de zona
   return { resumo: resumo.join(' · '), erro: erros.join(' | ') };
 }
 
@@ -192,6 +193,7 @@ function atualizarMercadoAgora() {
     garantirAbas();
     var st = _mkStatus(atualizarMercado);
     statusGravar(st);
+    _tgAvisarFalhas(st);
     return st.mercado_resumo ? st.mercado_resumo + (st.mercado_erro ? '\n⚠️ ' + st.mercado_erro : '')
                              : '❌ ' + st.mercado_erro;
   } finally {

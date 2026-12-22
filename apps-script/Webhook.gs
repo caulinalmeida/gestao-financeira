@@ -29,6 +29,8 @@
 var WEBHOOK_LOG_MAX = 30;
 
 function doPost(e) {
+  // E3-H8: o mesmo Web App recebe o Telegram, com o token dele (?tg=).
+  if (e && e.parameter && e.parameter.tg !== undefined) return telegramWebhook(e);
   var props = _props();
   var token = props.getProperty('WEBHOOK_TOKEN');
   var recebido = e && e.parameter ? e.parameter.k : '';

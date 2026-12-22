@@ -585,6 +585,15 @@ function sincronizar(motivo) {
     gravarFaturas(faturasOut);
     var res = gravarTransacoes(transacoes, accountIds, dataDe, dataAte);
 
+    // Compras novas no Telegram (E3-H8): depois de a fatura estar gravada, em try
+    // próprio. O bot fora do ar não custa a fatura.
+    var tg = {};
+    try { tg = avisarComprasNovas(transacoes) || {}; }
+    catch (eTg) {
+      tg = { telegram_erro: String(eTg && eTg.message ? eTg.message : eTg) };
+      Logger.log('Aviso: Telegram: ' + eTg);
+    }
+
     // Investimentos DEPOIS da fatura e em try próprio: a fatura já está gravada,
     // e um erro aqui (endpoint fora, conector sem INVESTMENTS) vira aviso no
     // OF_STATUS em vez de derrubar o sync inteiro.
@@ -606,7 +615,7 @@ function sincronizar(motivo) {
     var mercado = _mkPrecisaAtualizar(statusLer().mercado_sync) ? _mkStatus(atualizarMercado) : {};
 
     var segundos = Math.round((new Date() - inicio) / 1000);
-    statusGravar(Object.assign(invest, cripto, mercado, {
+    var stFinal = Object.assign(invest, cripto, mercado, tg, {
       ultimo_sync: new Date(),
       ultimo_sync_motivo: motivo,
       ultimo_sync_resumo: cartoes.length + ' cartões · ' + res.gravadas + ' transações · ' +
@@ -614,7 +623,9 @@ function sincronizar(motivo) {
       // O mais desatualizado entre os items: é o que limita o que o app mostra.
       pluggy_atualizado_em: maisAntigoNoPluggy || '',
       ultimo_erro: avisos.length ? avisos.join(' | ') : ''
-    }));
+    });
+    statusGravar(stFinal);
+    _tgAvisarFalhas(stFinal);
 
     // Registra a observação. Duas colunas importam: quando NÓS lemos e quando o
     // PLUGGY visitou o banco. Com alguns dias disso dá para saber o horário em
@@ -637,6 +648,7 @@ function sincronizar(motivo) {
 
   } catch (e) {
     statusGravar({ ultimo_erro: String(e && e.message ? e.message : e), ultimo_erro_em: new Date() });
+    _tgAvisarFalhas({ ultimo_erro: String(e && e.message ? e.message : e) });
     Logger.log('ERRO no sync: ' + e);
     throw e;
 

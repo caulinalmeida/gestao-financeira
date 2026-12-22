@@ -73,6 +73,7 @@ function garantirAbas() {
   aba(ABA_CR_HIST,     COLS_CR_HIST);
   aba(ABA_MERCADO,     COLS_MERCADO);   // E3-H5, escrita por este script
   aba(ABA_CR_MOV,      COLS_CR_MOV);    // E3-H6, escrita por este script
+  aba(ABA_TG_AVISOS,   COLS_TG_AVISOS); // E3-H8, escrita por este script (Telegram.gs)
   // PATRIMONIO_MANUAL é do APP. A data como texto, pelo mesmo motivo de METAS.
   var pm = aba(ABA_PAT_MANUAL, COLS_PAT_MANUAL);
   pm.getRange(2, col(COLS_PAT_MANUAL, 'atualizado') + 1, Math.max(1, pm.getMaxRows() - 1), 1)
@@ -87,7 +88,7 @@ function garantirAbas() {
                                    ABA_STATUS, ABA_AJUSTES, ABA_PESSOAS,
                                    ABA_PAGO, ABA_SYNC_LOG, ABA_METAS, ABA_INVEST,
                                    ABA_INVEST_HIST, ABA_INVEST_MOV, ABA_CR_CARTEIRAS,
-                                   ABA_CR_POSICOES, ABA_CR_PRECOS, ABA_CR_HIST, ABA_PAT_MANUAL, ABA_MERCADO, ABA_CR_MOV].join(', ');
+                                   ABA_CR_POSICOES, ABA_CR_PRECOS, ABA_CR_HIST, ABA_PAT_MANUAL, ABA_MERCADO, ABA_CR_MOV, ABA_TG_AVISOS].join(', ');
   Logger.log(msg);
   return msg;
 }
