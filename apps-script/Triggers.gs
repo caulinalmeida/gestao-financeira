@@ -1,11 +1,16 @@
 /**
  * Automação.
  *
- * Dois gatilhos:
+ * Três gatilhos:
  *
  *   1. syncDiario()          — 1× por dia, às 6h. Rede de segurança do webhook.
  *   2. verificarPedidoSync() — a cada 5 min: pedido do webhook (propriedade) ou
  *                              do botão do app (célula em OF_STATUS).
+ *   3. criptoDiario()        — 1× por dia, às 23h: a foto de fim de dia das
+ *                              carteiras (CR_HIST). A cripto também roda dentro
+ *                              de todo sync, mas os syncs seguem o Pluggy, e a
+ *                              pergunta "quanto variou no dia" pede um horário
+ *                              fixo. O último do dia vence.
  *
  * O item 2 é o truque que dá o botão "Atualizar agora" no app SEM expor um Web
  * App público na internet: o app já tem permissão de escrita na planilha, então
@@ -53,10 +58,13 @@ function criarGatilhos() {
     .everyMinutes(5)
     .create();
 
+  ScriptApp.newTrigger('criptoDiario').timeBased().everyDays(1).atHour(HORA_CRIPTO).create();
+
   var msg = '✅ Gatilhos criados:\n' +
             '   • syncDiario — ' + horas.map(function (h) { return h + 'h'; }).join(', ') +
             ' (o Apps Script roda dentro da hora, não no minuto exato)\n' +
             '   • verificarPedidoSync — a cada 5 min (botão "Atualizar agora")\n' +
+            '   • criptoDiario — ' + HORA_CRIPTO + 'h (foto de fim de dia das carteiras)\n' +
             '\n' +
             'Para mudar os horários: propriedade do script HORAS_SYNC = "7,13,20"\n' +
             'e rode criarGatilhos() de novo. Use historicoSync() para descobrir\n' +
@@ -69,7 +77,7 @@ function removerGatilhos() {
   var n = 0;
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var f = t.getHandlerFunction();
-    if (f === 'syncDiario' || f === 'verificarPedidoSync') {
+    if (f === 'syncDiario' || f === 'verificarPedidoSync' || f === 'criptoDiario') {
       ScriptApp.deleteTrigger(t);
       n++;
     }
@@ -85,6 +93,14 @@ function listarGatilhos() {
   var msg = linhas.length ? linhas.join('\n') : '(nenhum gatilho configurado)';
   Logger.log(msg);
   return msg;
+}
+
+// O fim do dia das carteiras. 23h e não meia-noite: o Apps Script roda dentro
+// da hora, e às 0h05 a foto cairia no dia seguinte.
+var HORA_CRIPTO = 23;
+
+function criptoDiario() {
+  sincronizarCriptoAgora();
 }
 
 function syncDiario() {

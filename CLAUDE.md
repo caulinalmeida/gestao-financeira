@@ -17,7 +17,7 @@ App web de controle financeiro doméstico para duas pessoas (Caulin e Luanna) qu
 - **Tailwind v4 + shadcn/ui** (componentes vendorizados em `src/components/ui/`, JSX puro)
 - A UI está **em migração**: tela migrada usa Tailwind, tela não migrada usa inline style. Os dois convivem de propósito e leem a **mesma paleta** — ver "Estilo visual"
 - Sem roteador — navegação por state (`tela`, `cadVista`, `mesRef`)
-- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?), **Investimentos** (como está a reserva? Por enquanto só o cartão da reserva; o resto dos investimentos entra ali depois) e **Cadastros** (plano, categorias e dicionário, pessoas, caixas, cartões, conexão). Barra lateral no desktop, barra de baixo com as seis primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
+- **Navegação por pergunta (E2)**, não por fonte de dado: **Mês** (como está o meu mês?), **Pagar** (o checklist), **Lançamentos** (para onde foi o dinheiro?), **Plano** (estou dentro do plano?), **Futuro** (o que vem pela frente?), **Investimentos** (como está a reserva? Por enquanto só o cartão da reserva; o resto dos investimentos entra ali depois) e **Cadastros** (plano, categorias e dicionário, pessoas, caixas, carteiras, cartões, conexão). Barra lateral no desktop, barra de baixo com as seis primeiras no celular. `SECOES` no topo do `App.jsx` é a lista
 
 ## Estrutura de arquivos
 
@@ -80,8 +80,8 @@ O app faz `clear + append` total do que é dele; o Apps Script faz o mesmo do qu
 
 | Aba | Escritor |
 |---|---|
-| `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS` | **o app** |
-| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV` | **o Apps Script** |
+| `RENDA_DESPESAS`, `CARTAO_CREDITO`, `INVESTIMENTOS`, `DICIONARIO`, `OF_AJUSTES`, `PESSOAS`, `CHECKLIST_PAGO`, `METAS`, `CRIPTO_CARTEIRAS` | **o app** |
+| `OF_TRANSACOES`, `OF_CARTOES`, `OF_FATURAS`, `OF_STATUS`, `OF_SYNC_LOG`, `OF_INVESTIMENTOS`, `OF_INVEST_HIST`, `OF_INVEST_MOV`, `CR_POSICOES`, `CR_PRECOS`, `CR_HIST` | **o Apps Script** |
 
 Exceção controlada e única: a chave `pedido_sync` em `OF_STATUS` é escrita pelo app (botão "Atualizar agora") e lida/limpa pelo Apps Script.
 
@@ -333,6 +333,27 @@ mov_id | investment_id | data | tipo | valor | valor_liquido | ir | iof | atuali
 ```
 `tipo` é `APLICACAO` ou `RESGATE`, vindo do `movementType` do Pluggy (CREDIT entra, DEBIT sai).
 
+**CRIPTO_CARTEIRAS** (escrita pelo app em Cadastros › Carteiras; os endereços ficam SÓ aqui)
+```
+endereco | rede | caixa | rotulo | ativa
+```
+`rede` é `SOLANA`, `EVM` (Ethereum, Base e Arbitrum, mesmo endereço) ou `BTC`, deduzida do formato. `ativa` é `SIM`/`NAO`.
+
+**CR_POSICOES** (a foto de agora, carteira × token, reescrita a cada sync; carteira que falhou mantém a anterior)
+```
+endereco | chain | token | simbolo | nome | qtd | preco_usd | valor_usd | valor_brl | fonte | lido_em | atualizado_em
+```
+**CR_PRECOS** (um preço por token e por dia, mais o câmbio como `chain = fx`)
+```
+data | chain | token | simbolo | preco_usd | preco_brl | fonte | atualizado_em
+```
+**CR_HIST** (o valor de cada posição por dia, só acima de R$ 1)
+```
+data | endereco | chain | token | simbolo | qtd | valor_brl | atualizado_em
+```
+`token` é o mint (Solana), o contrato em minúsculas (EVM) ou `nativo`. `qtd` e `preco_usd` vão como **texto
+em notação JS** (`2.09e-8`): o formato numérico da planilha zeraria o preço de um token de centavo.
+
 **PESSOAS** (terceiros que usam o cartão) — uma coluna: `nome`
 
 **CHECKLIST_PAGO** (o que já foi marcado como pago)
@@ -387,6 +408,20 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
   `sincronizarInvestimentos()` num `try` próprio; o erro vai para `invest_erro` no `OF_STATUS` e vira
   pendência na tela Mês.
 
+### Cripto: carteiras e saldos (E3-H1)
+- **O endereço público basta**: o saldo é público na blockchain. Cadastros › Carteiras **recusa e apaga** do campo o
+  que parecer frase de recuperação (12+ palavras) ou chave privada (64 hex, ou base58 de 64+), antes de entrar no estado.
+- **Uma fonte por rede**, escolhidas na sondagem da H0: Helius `searchAssets` (Solana: tokens fungíveis com nome,
+  preço e o SOL nativo numa chamada), Alchemy Portfolio `assets/tokens/by-address` (as três redes EVM numa chamada) e
+  mempool.space (BTC). Câmbio: o implícito do CoinGecko (BTC em R$ ÷ BTC em US$); sem ele, a PTAX.
+- **Spam de airdrop vem com preço**, de centavos. Abaixo de R$ 1 (`CR_VALOR_MIN` no app = `CR_VALOR_MIN_BRL` no
+  script) não soma e fica em "sem valor". Para o que passar disso, **Ignorar** grava `OF_AJUSTES` com `tipo = TOKEN`,
+  `ref_id` = `chain:token`, e vale em todas as carteiras.
+- Roda dentro de todo sync (`_crStatus`, `try` próprio: erro vira `cripto_erro`, a fatura não cai) e num gatilho às
+  **23h** (`criptoDiario`), que fixa a foto de fim de dia do `CR_HIST`. `cripto_sync` entra na `marcaDoSync`, então o
+  app relê `CR_POSICOES` sem F5.
+- Nome de token é texto do autor do token (o spam põe link nele): sai como texto curto, nunca como link.
+
 ### Como o sync funciona
 - Toda alteração no app dispara `syncAll()` (ou `syncAjustes()`) com debounce de 1200ms
 - Ambos fazem **clear + append completo** das abas relevantes — apagam tudo e reescrevem do zero, iterando por todos os meses em memória. Intencional pela simplicidade; pode ficar lento com muito histórico (ok até uns 2-3 anos, considerar otimizar depois)
@@ -414,7 +449,8 @@ tipo | chave | valor | mes_inicio | mes_fim | obs
 | `testarConexao()` | Valida credenciais e lista os cartões conectados |
 | `sincronizarAgora()` | Sync completo, na hora |
 | `conferirFatura()` | Compara nosso total com o do banco, mês a mês |
-| `criarGatilhos()` | Liga o sync diário de rede (6h) e o poller de 5 min (webhook + botão do app) |
+| `criarGatilhos()` | Liga o sync diário de rede (6h), o poller de 5 min (webhook + botão do app) e a foto da cripto às 23h |
+| `sincronizarCriptoAgora(carteiras?)` | Só a cripto (`CR_POSICOES`, `CR_PRECOS`, `CR_HIST`). Sem parâmetro, lê `CRIPTO_CARTEIRAS` |
 | `simularLimpezaHistorico()` / `limparHistorico()` | Apaga tudo anterior a `MES_MINIMO` (**app fechado**, ver `Limpeza.gs`) |
 | `limparSyncLog(n)` | Poda `OF_SYNC_LOG` para as últimas N linhas (padrão 200) |
 | `simularMigracaoMeses()` / `migrarMeses()` | Migração `MAIO` → `2026-05` (já rodada) |
@@ -604,7 +640,7 @@ tetos pelo uso e vai pontuando o que aparecer: isso vira lote pequeno de ajustes
 - Cripto (fora do E1): o histórico de preço médio
 - Recorrentes: a mesma loja com dois textos (`SUPERMERCADOS BERGAMINSAO` e `SUPERMERCADO BERGAMINISAO`) vira dois recorrentes. Uma chave mais tolerante (sem plural, sem cidade colada) juntaria
 - Plano no celular: com o rearranjo das colunas, as categorias vêm depois do mês a mês; antes vinham antes
-- Investimentos: a tela tem só a reserva; o resto (outras aplicações, cripto) entra ali
+- Investimentos: a tela tem só a reserva; o resto (outras aplicações, cripto) entra ali (E3)
 
 ## Como rodar localmente
 

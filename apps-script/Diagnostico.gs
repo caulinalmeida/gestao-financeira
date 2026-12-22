@@ -520,7 +520,8 @@ function exportarAbasDoApp() {
   var abas = ['RENDA_DESPESAS', 'CARTAO_CREDITO', 'INVESTIMENTOS', 'DICIONARIO',
               'OF_TRANSACOES', 'OF_CARTOES', 'OF_FATURAS', 'OF_AJUSTES', 'METAS',
               'OF_STATUS', 'PESSOAS', 'CHECKLIST_PAGO',
-              'OF_INVESTIMENTOS', 'OF_INVEST_HIST', 'OF_INVEST_MOV'];
+              'OF_INVESTIMENTOS', 'OF_INVEST_HIST', 'OF_INVEST_MOV',
+              'CRIPTO_CARTEIRAS', 'CR_POSICOES', 'CR_PRECOS', 'CR_HIST'];
   var out = {};
   abas.forEach(function (n) {
     var a = ss.getSheetByName(n);
@@ -777,13 +778,4 @@ function testarFontesCripto(carteiras) {
   p('=== RESUMO ===');
   resumo.forEach(p);
   return log.join('\n');
-}
-
-/** As carteiras cadastradas na aba CRIPTO_CARTEIRAS (vazia se não existir). */
-function _carteirasDaAba() {
-  var s = SpreadsheetApp.getActive().getSheetByName('CRIPTO_CARTEIRAS');
-  if (!s || s.getLastRow() < 2) return [];
-  return s.getRange(2, 1, s.getLastRow() - 1, 5).getDisplayValues()
-    .filter(function (l) { return l[0] && String(l[4]).toUpperCase() !== 'NAO'; })
-    .map(function (l) { return { endereco: l[0], rede: l[1], caixa: l[2], rotulo: l[3] }; });
 }

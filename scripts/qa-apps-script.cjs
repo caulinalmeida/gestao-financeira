@@ -735,6 +735,121 @@ console.log('=== Webhook (doPost) ===');
   ok('token e ID da implantação não estão no código', !/AKfycb|[0-9a-f]{32}/.test(srcWh));
 }
 
+// ── 13. Cripto: saldos das carteiras (E3-H1) ────────────────────────────────
+// Formatos da Helius (searchAssets) e da Alchemy (Portfolio), conferidos em
+// 22/12/2026. Endereços e valores FICTÍCIOS: o repositório é público.
+console.log('\n=== 13. Cripto: posições, dia e contrato ===');
+{
+  const S = sandbox;
+  const SOL = 'Fake1111111111111111111111111111111111111', EVM = '0x' + 'ab'.repeat(20);
+  const BTC = 'bc1q' + 'x'.repeat(38);
+  eq('rede: Solana', S._redeDoEndereco(SOL), 'SOLANA');
+  eq('rede: EVM', S._redeDoEndereco(EVM), 'EVM');
+  eq('rede: BTC bech32', S._redeDoEndereco(BTC), 'BTC');
+  eq('rede: lixo', S._redeDoEndereco('oi'), '');
+  eq('chave: contrato EVM em minúsculas', S._crChave('base', '0xABcd'), 'base:0xabcd');
+  eq('chave: mint Solana intacto', S._crChave('solana', 'MintAbC'), 'solana:MintAbC');
+  eq('chave: sem token é nativo', S._crChave('bitcoin', ''), 'bitcoin:nativo');
+  eq('câmbio implícito', S._crFx({ bitcoin: { brl: 500000, usd: 100000 } }), 5);
+  eq('sem câmbio', S._crFx({}), null);
+
+  const cart = { endereco: SOL };
+  const sol = S._crPosicoesSolana(cart, [
+    { id: 'MintPonke', token_info: { symbol: 'PONKE', balance: 2000000000000, decimals: 9,
+      price_info: { price_per_token: 0.01 } }, content: { metadata: { name: 'PONKE' } } },
+    { id: 'MintSpam', token_info: { symbol: 'SPAM', balance: 5, decimals: 0 },
+      content: { metadata: { name: 'visite t.me/golpe' } } },
+    { id: 'MintZero', token_info: { symbol: 'Z', balance: 0, decimals: 6 } }
+  ], { lamports: 2500000000, price_per_sol: 60 }, 5);
+  eq('Solana: nativo + 2 tokens (saldo zero sai)', sol.length, 3);
+  eq('SOL nativo em unidades', sol[0].qtd, 2.5);
+  eq('SOL nativo em R$ (2,5 × 60 × 5)', sol[0].valor_brl, 750);
+  eq('token pelas casas decimais', sol[1].qtd, 2000);
+  eq('token em R$ (2000 × 0,01 × 5)', sol[1].valor_brl, 100);
+  eq('sem preço: valor nulo, posição fica', sol[2].valor_brl, null);
+  eq('nome de spam é só texto curto', sol[2].nome, 'visite t.me/golpe');
+
+  const evm = S._crPosicoesEvm({ endereco: EVM }, [
+    { network: 'eth-mainnet', tokenAddress: null, tokenBalance: '0x' + (2e18).toString(16),
+      tokenMetadata: {}, tokenPrices: [{ currency: 'usd', value: '1500' }] },
+    { network: 'base-mainnet', tokenAddress: null, tokenBalance: '0x0',
+      tokenPrices: [{ currency: 'usd', value: '1500' }] },
+    { network: 'arb-mainnet', tokenAddress: '0xABCDEF', tokenBalance: '0x' + (5e6).toString(16),
+      tokenMetadata: { symbol: 'PND', name: 'Pendle', decimals: 6 }, tokenPrices: [{ currency: 'usd', value: '2' }] },
+    { network: 'base-mainnet', tokenAddress: '0x1234', tokenBalance: '0x10',
+      tokenMetadata: { symbol: 'X', decimals: null }, tokenPrices: [{ currency: 'usd', value: '9' }] },
+    { network: 'polygon-mainnet', tokenAddress: null, tokenBalance: '0x10' }
+  ], 5);
+  eq('EVM: saldo zero e rede fora da lista saem', evm.length, 3);
+  eq('ETH nativo na Ethereum', evm[0].chain + ' ' + evm[0].simbolo + ' ' + evm[0].qtd, 'ethereum ETH 2');
+  eq('ETH em R$ (2 × 1500 × 5)', evm[0].valor_brl, 15000);
+  eq('token ERC-20: contrato em minúsculas', evm[1].token, '0xabcdef');
+  eq('token ERC-20 em R$ (5 × 2 × 5)', evm[1].valor_brl, 50);
+  eq('token sem decimals fica sem preço (a quantidade pode estar errada)', evm[2].valor_brl, null);
+
+  const btc = S._crPosicaoBtc({ endereco: BTC }, { chain_stats: { funded_txo_sum: 3e6, spent_txo_sum: 1e6 },
+    mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 } }, 100000, 5);
+  eq('BTC: confirmado menos gasto', btc[0].qtd, 0.02);
+  eq('BTC em R$ (0,02 × 100000 × 5)', btc[0].valor_brl, 10000);
+  eq('BTC zerado não vira posição', S._crPosicaoBtc({ endereco: BTC }, { chain_stats: {} }, 1, 5).length, 0);
+
+  const todas = sol.concat(evm, btc);
+  const hist = S._crLinhasHist(todas, '2026-12-22');
+  eq('CR_HIST: só o que vale ≥ R$ 1 (spam e sem preço fora)', hist.length, 5);
+  const precos = S._crLinhasPrecos(todas.concat([Object.assign({}, sol[1], { endereco: 'outra' })]), '2026-12-22', 5);
+  eq('CR_PRECOS: um por token, mesmo em duas carteiras, + câmbio', precos.length, 6);
+  ok('CR_PRECOS: câmbio como chain fx', precos.some(p => p.chain === 'fx' && p.preco_brl === 5));
+
+  const exist = [
+    { data: '2026-12-21', endereco: SOL, valor_brl: 1 },
+    { data: '2026-12-22', endereco: SOL, valor_brl: 2 },
+    { data: '2026-12-22', endereco: EVM, valor_brl: 3 }
+  ];
+  const mesc = S._crMesclarDia(exist, [{ data: '2026-12-22', endereco: SOL, valor_brl: 9 }], '2026-12-22',
+    l => l.endereco === SOL);
+  eq('dia: troca só a carteira lida hoje', mesc.map(l => l.data + '/' + l.valor_brl).join(' '),
+    '2026-12-22/9 2026-12-22/3 2026-12-21/1');
+
+  eq('parâmetro do clasp: rede deduzida', S._crCarteirasParam(JSON.stringify([{ endereco: EVM }]))[0].rede, 'EVM');
+  eq('sem parâmetro: usa a aba', S._crCarteirasParam([[]]), null);
+  eq('notação JS preserva casas', S._crTxtNum(2.09e-8), '2.09e-8');
+
+  // Contrato com o app: as colunas que o app lê por posição.
+  eqArr('COLS_CR_CARTEIRAS', S.COLS_CR_CARTEIRAS, ['endereco', 'rede', 'caixa', 'rotulo', 'ativa']);
+  ok('posição tem todas as colunas de CR_POSICOES menos lido_em/atualizado_em',
+     S.COLS_CR_POSICOES.filter(c => c !== 'lido_em' && c !== 'atualizado_em').every(c => c in sol[0]));
+  const mRow = appSrc.match(/function rowToCrPosicao\(row\)\{([\s\S]*?)\n\}/);
+  const idx = mRow ? [...new Set((mRow[1].match(/row\[(\d+)\]/g) || []).map(s => Number(s.match(/\d+/)[0])))] : [];
+  ok('rowToCrPosicao lê endereco, chain, token, simbolo, nome, qtd, preco, valor_brl e lido_em pelos índices certos',
+     [0, 1, 2, 3, 4, 5, 6, 8, 10].every(i => idx.includes(i)) &&
+     S.COLS_CR_POSICOES[8] === 'valor_brl' && S.COLS_CR_POSICOES[10] === 'lido_em', 'lidos: ' + idx.join(','));
+  const fPos = appSrc.match(/CR_POSICOES!A2:([A-Z])/);
+  ok('faixa CR_POSICOES cobre as ' + S.COLS_CR_POSICOES.length + ' colunas',
+     fPos && fPos[1].charCodeAt(0) - 64 === S.COLS_CR_POSICOES.length);
+  const fCart = appSrc.match(/CRIPTO_CARTEIRAS!A2:([A-Z])/);
+  ok('faixa CRIPTO_CARTEIRAS cobre as ' + S.COLS_CR_CARTEIRAS.length + ' colunas',
+     fCart && fCart[1].charCodeAt(0) - 64 === S.COLS_CR_CARTEIRAS.length);
+  const minApp = (appSrc.match(/const CR_VALOR_MIN=(\d+(?:\.\d+)?)/) || [])[1];
+  eq('o mínimo de valor é o mesmo no app e no script', Number(minApp), S.CR_VALOR_MIN_BRL);
+
+  const sheetsGs = fs.readFileSync(path.join(DIR, 'Sheets.gs'), 'utf8');
+  ok('garantirAbas() cria CRIPTO_CARTEIRAS e as três CR_*',
+     ['ABA_CR_CARTEIRAS', 'ABA_CR_POSICOES', 'ABA_CR_PRECOS', 'ABA_CR_HIST'].every(a =>
+       new RegExp('function garantirAbas\\(\\)[\\s\\S]*?' + a).test(sheetsGs)));
+  const syncGs = fs.readFileSync(path.join(DIR, 'Sync.gs'), 'utf8');
+  ok('a cripto roda no sync dentro do _crStatus (um erro nela não derruba a fatura)',
+     /_crStatus\(sincronizarCripto\)/.test(syncGs));
+  const criptoGs = fs.readFileSync(path.join(DIR, 'Cripto.gs'), 'utf8');
+  ok('o sync da cripto não escreve em CRIPTO_CARTEIRAS (é do app)',
+     !/_gravarObjetos\(ABA_CR_CARTEIRAS|escreverLinhas\([^)]*CARTEIRAS/.test(criptoGs));
+  // Nenhum endereço de carteira no código: o repositório é público. Contrato de
+  // token EVM também tem 40 hex, mas nenhum está escrito no código hoje.
+  const gsTudo = arquivos.map(f => fs.readFileSync(path.join(DIR, f), 'utf8')).join('\n');
+  ok('nenhum endereço 0x de 40 hex no App.jsx nem nos .gs',
+     !/0x[0-9a-fA-F]{40}\b/.test(appSrc) && !/0x[0-9a-fA-F]{40}\b/.test(gsTudo));
+  ok('nenhum endereço bc1 no App.jsx nem nos .gs', !/\bbc1[02-9ac-hj-np-z]{20,}/.test(appSrc + gsTudo));
+}
+
 console.log('\n' + '='.repeat(52));
 console.log('RESULTADO: ' + passes + ' passaram, ' + falhas + ' falharam');
 console.log('='.repeat(52));

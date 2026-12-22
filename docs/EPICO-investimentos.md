@@ -46,7 +46,7 @@ história.**
 | # | História | Status |
 |---|---|---|
 | H0 | Mockup do hub, sondagem das fontes e setup das chaves | ✅ 22/12: as 7 fontes respondem e o mockup v3 foi aprovado |
-| H1 | Carteiras e saldos (Cadastros › Carteiras, `Cripto.gs`) | — |
+| H1 | Carteiras e saldos (Cadastros › Carteiras, `Cripto.gs`) | 🔄 Pronta no modo local, aguardando o teste e o OK |
 | H2 | O hub do patrimônio (total, classes, variação, saúde, manual) | — |
 | H3 | A política de alocação (`ALOC`, `BANDA`, `PRIORIDADE` e `PISO` na aba `METAS`) | — |
 | H4 | "Onde coloco este aporte" (`sugerirAporte`) | — |
@@ -186,4 +186,7 @@ Daí a decisão abaixo: do lado da venda, a zona fala de risco, e quem manda rea
 | 22/12/2026 | Uma caixa pode juntar classes diferentes (o Cauã tem renda fixa e cripto) | O patrimônio se pinta por **classe** e se lista por **caixa**. São duas perguntas diferentes |
 | 22/12/2026 | A tela conta uma história **pela estrutura**: uma faixa de KPIs (um por seção, com link) e seções numeradas na ordem Patrimônio → Risco → Mercado → Ações e aporte → Posições, cada uma usando o resultado da anterior. O **tom** é de dashboard técnico (MVRV, percentil, banda, ALOC, spot/DeFi), sem frase de impacto | v1: blocos soltos, sem ligação. v2: história em linguagem de leigo, "idiota demais". v3: a estrutura da v2 com o registro técnico (mockup v3, 22/12) |
 | 22/12/2026 | A seção de alertas sai da tela Investimentos e vai para Cadastros | É configuração, não leitura do dia. A tela fica com as cinco seções que respondem como está o patrimônio |
+| 22/12/2026 | H1: Alchemy Portfolio para as três redes EVM e Helius `searchAssets` para a Solana, uma chamada por carteira | Medido na sonda da H1: as duas trazem nome e preço em US$ junto com o saldo. Nenhuma conta de stake nativo de SOL nas carteiras (a busca de tokens não as veria) |
+| 22/12/2026 | Posição abaixo de R$ 1 não soma; Ignorar um token vale em todas as carteiras (`TOKEN` no `OF_AJUSTES`) | O spam de airdrop vem com preço de centavos. Token de spam é spam em qualquer carteira |
+| 22/12/2026 | Cadastros › Carteiras recusa e apaga o que parecer frase de recuperação ou chave privada | Elas dão acesso aos fundos; a planilha só pode ter o endereço público |
 | 22/12/2026 | Existe um piso em zona de compra (`PISO` na `METAS`), e o valor é cadastro | Com a cripto acima do alvo, o rebalanceamento puro nunca compra, nem na zona mais barata. O piso garante uma parte do aporte nela enquanto estiver barata. Ele escolheu o valor no mockup, que simulava 0, 20 e 40% |

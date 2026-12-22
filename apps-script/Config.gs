@@ -159,6 +159,34 @@ var ABA_INVEST_MOV   = 'OF_INVEST_MOV';
 var COLS_INVEST_MOV  = ['mov_id','investment_id','data','tipo','valor','valor_liquido','ir',
                         'iof','atualizado_em'];
 
+// Cripto (épico E3, H1). Os ENDEREÇOS moram na planilha, nunca no repositório
+// (que é público). CRIPTO_CARTEIRAS é escrita pelo APP (Cadastros › Carteiras);
+// as três CR_* são escritas por este script (Cripto.gs). O app só lê.
+//
+//   CR_POSICOES  a foto de agora: carteira × token, com e sem preço. Reescrita
+//                inteira; carteira que falhou na leitura mantém a foto anterior
+//                (lido_em diz de quando é)
+//   CR_PRECOS    o preço de cada token que vale alguma coisa, um por DIA (o
+//                último do dia vence). O CoinGecko grátis só dá 365 dias de
+//                histórico: daqui para a frente o histórico é nosso
+//   CR_HIST      o valor de cada posição por dia, para "valorizou ou
+//                desvalorizou". Só posição acima de CR_VALOR_MIN_BRL, senão o
+//                spam de airdrop enche a aba
+//
+// `token` é o mint (Solana), o contrato em minúsculas (EVM) ou "nativo".
+// Quantidade e preço vão como TEXTO em notação JS ("2.09e-8"): o formato
+// numérico da planilha arredondaria o preço de um token de centavo para zero.
+var ABA_CR_CARTEIRAS  = 'CRIPTO_CARTEIRAS';
+var COLS_CR_CARTEIRAS = ['endereco','rede','caixa','rotulo','ativa'];
+var ABA_CR_POSICOES   = 'CR_POSICOES';
+var COLS_CR_POSICOES  = ['endereco','chain','token','simbolo','nome','qtd','preco_usd','valor_usd',
+                         'valor_brl','fonte','lido_em','atualizado_em'];
+var ABA_CR_PRECOS     = 'CR_PRECOS';
+var COLS_CR_PRECOS    = ['data','chain','token','simbolo','preco_usd','preco_brl','fonte','atualizado_em'];
+var ABA_CR_HIST       = 'CR_HIST';
+var COLS_CR_HIST      = ['data','endereco','chain','token','simbolo','qtd','valor_brl','atualizado_em'];
+var CR_VALOR_MIN_BRL  = 1;
+
 // Fuso para exibir horários nos diagnósticos. As datas em si são guardadas
 // como Date/ISO; isto é só apresentação.
 var FUSO = 'America/Sao_Paulo';

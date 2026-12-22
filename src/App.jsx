@@ -930,7 +930,7 @@ function marcaDoSync(status){
   const s=status||{};
   const u=String(s.ultimo_sync||"").trim();
   if(!u) return "";
-  return u+"|"+String(s.invest_sync||"").trim();
+  return u+"|"+String(s.invest_sync||"").trim()+"|"+String(s.cripto_sync||"").trim();
 }
 
 /** A caixa de um CDB, ou "" se o usuário ainda não disse. */
@@ -1038,6 +1038,110 @@ function movimentosDoPeriodo(mov,ajustes,ini,fim){
   out.itens.sort((a,b)=>b.data.localeCompare(a.data));
   out.liquido=out.aplicado-out.resgatado;
   return out;
+}
+
+// ── Cripto: carteiras e saldos (épico E3, H1) ─────────────────────────────────
+// Os ENDEREÇOS moram na aba CRIPTO_CARTEIRAS (escrita pelo app, em Cadastros ›
+// Carteiras), nunca no código: o repositório é público. O Apps Script lê cada
+// endereço na blockchain e grava CR_POSICOES (a foto de agora), CR_PRECOS e
+// CR_HIST (um por dia). Ignorar um token de spam é decisão do usuário:
+// OF_AJUSTES, tipo TOKEN, ref_id = a chave do token (vale em todas as carteiras).
+
+// Abaixo disto a posição não entra no total: o spam de airdrop vem com preço de
+// centavos. O mesmo número de CR_VALOR_MIN_BRL, no Config.gs.
+const CR_VALOR_MIN=1;
+
+/** A rede pelo FORMATO do endereço. O mesmo critério do `_redeDoEndereco` (Cripto.gs). */
+function redeDoEndereco(a){
+  a=String(a||"").trim();
+  if(/^0x[0-9a-fA-F]{40}$/.test(a)) return "EVM";
+  if(/^(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(a)) return "BTC";
+  if(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a)) return "SOLANA";
+  return "";
+}
+const ROTULO_REDE={SOLANA:"Solana",EVM:"Ethereum · Base · Arbitrum",BTC:"Bitcoin"};
+const ROTULO_CHAIN={solana:"Solana",ethereum:"Ethereum",base:"Base",arbitrum:"Arbitrum",bitcoin:"Bitcoin"};
+
+/**
+ * O texto colado parece uma frase de recuperação ou uma chave privada? Isso dá
+ * acesso aos fundos e nunca pode ir para a planilha. Frase: 12 palavras ou
+ * mais. Chave EVM: 0x + 64 hex (o endereço tem 40). Chave Solana: base58 de
+ * 64 a 88 caracteres (o endereço tem até 44).
+ */
+function pareceSegredo(s){
+  const t=String(s||"").trim();
+  if(t.split(/\s+/).filter(Boolean).length>=12) return true;
+  if(/^(0x)?[0-9a-fA-F]{64}$/.test(t)) return true;
+  if(/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(t)) return true;
+  return false;
+}
+
+/** A chave de um token, igual à `_crChave` do Apps Script. */
+function chaveToken(chain,token){
+  const t=String(token||"nativo");
+  return `${chain||""}:${/^0x/i.test(t)?t.toLowerCase():t}`;
+}
+
+// CRIPTO_CARTEIRAS: endereco | rede | caixa | rotulo | ativa
+function rowToCarteira(row){
+  const endereco=String(row[0]||"").trim();
+  return{id:uid(),endereco,rede:String(row[1]||"").trim().toUpperCase()||redeDoEndereco(endereco),
+    caixa:String(row[2]||"").trim(),rotulo:String(row[3]||"").trim(),
+    ativa:String(row[4]||"").trim().toUpperCase()!=="NAO"};
+}
+function carteiraToRow(c){
+  return[c.endereco,c.rede||redeDoEndereco(c.endereco),c.caixa||"",c.rotulo||"",c.ativa===false?"NAO":"SIM"];
+}
+
+// CR_POSICOES: endereco | chain | token | simbolo | nome | qtd | preco_usd |
+//   valor_usd | valor_brl | fonte | lido_em | atualizado_em
+// Quantidade e preço vêm como texto em notação JS ("2.09e-8"): Number, não
+// parseBRL. O valor vem formatado pela planilha ("3660,53"): parseBRL.
+function rowToCrPosicao(row){
+  const num=v=>{const s=String(v??"").trim();if(!s) return null;const n=Number(s);return isFinite(n)?n:null;};
+  const vb=String(row[8]??"").trim();
+  return{endereco:String(row[0]||"").trim(),chain:row[1]||"",token:row[2]||"",
+    chave:chaveToken(row[1],row[2]),simbolo:row[3]||"?",nome:row[4]||"",
+    qtd:num(row[5])||0,precoUsd:num(row[6]),valorBrl:vb===""?null:parseBRL(vb),
+    lidoEm:row[10]||""};
+}
+
+/** O token foi marcado como spam (ou só não interessa)? */
+function tokenIgnorado(chave,ajustes){return!!ajustes?.[chaveAjuste("TOKEN",chave)]?.ignorada;}
+
+/**
+ * As carteiras com o que se leu de cada uma. Uma posição cai em um de três
+ * lugares:
+ *   avaliadas   preço conhecido, valor ≥ CR_VALOR_MIN e não ignorada: o total
+ *   semValor    sem preço ou abaixo do mínimo (quase sempre spam de airdrop)
+ *   ignoradas   o usuário disse que não conta
+ * Carteira inativa aparece na lista, mas não soma no total nem na caixa.
+ */
+function carteirasCripto(carteiras,posicoes,ajustes){
+  const porEnd={};
+  (posicoes||[]).forEach(p=>{(porEnd[p.endereco]=porEnd[p.endereco]||[]).push(p);});
+  const lista=(carteiras||[]).map(c=>{
+    const ps=porEnd[c.endereco]||[];
+    const avaliadas=[],semValor=[],ignoradas=[];
+    ps.forEach(p=>{
+      if(tokenIgnorado(p.chave,ajustes)) ignoradas.push(p);
+      else if(p.valorBrl!=null&&p.valorBrl>=CR_VALOR_MIN) avaliadas.push(p);
+      else semValor.push(p);
+    });
+    avaliadas.sort((a,b)=>b.valorBrl-a.valorBrl);
+    const lidoEm=ps.reduce((m,p)=>p.lidoEm&&p.lidoEm>m?p.lidoEm:m,"");
+    return{...c,avaliadas,semValor,ignoradas,lidoEm,lida:ps.length>0,
+      total:avaliadas.reduce((s,p)=>s+p.valorBrl,0)};
+  });
+  const mapa={};
+  lista.filter(c=>c.ativa).forEach(c=>{
+    const nome=c.caixa||"Sem caixa";
+    const k=normalize(nome);
+    const x=mapa[k]||(mapa[k]={chave:k,nome,total:0,carteiras:0});
+    x.total+=c.total;x.carteiras++;
+  });
+  return{carteiras:lista,caixas:Object.values(mapa).sort((a,b)=>b.total-a.total),
+    total:lista.filter(c=>c.ativa).reduce((s,c)=>s+c.total,0)};
 }
 
 /**
@@ -1652,7 +1756,7 @@ const SECOES=[
   {id:"futuro",l:"Futuro",      curto:"Futuro",  q:"O que vem pela frente?",    Icon:TrendingUp},
   {id:"invest",l:"Investimentos",curto:"Invest.", q:"Como está a reserva?",      Icon:PiggyBank},
 ];
-const CADASTROS={id:"cad",l:"Cadastros",q:"Plano, categorias, caixas e cartões",Icon:SlidersHorizontal};
+const CADASTROS={id:"cad",l:"Cadastros",q:"Plano, categorias, caixas, carteiras e cartões",Icon:SlidersHorizontal};
 const secaoDe=id=>SECOES.find(s=>s.id===id)||CADASTROS;
 
 /**
@@ -3549,6 +3653,205 @@ function CadCaixas({invest,ajustes,metasVig,onCaixa,isMobile}){
   );
 }
 
+/** Endereço encurtado para exibir: o inteiro vai no title. */
+function abrevEnd(a){a=String(a||"");return a.length>14?`${a.slice(0,6)}…${a.slice(-4)}`:a;}
+/** Quantidade de token: poucas casas para o que é grande, todas as que importam para o que é pequeno. */
+function fmtQtd(q){
+  const n=Number(q)||0;
+  return n.toLocaleString("pt-BR",n>=1?{maximumFractionDigits:4}:{maximumSignificantDigits:4});
+}
+
+/**
+ * Cadastros › Carteiras (E3-H1). O endereço público é tudo o que o sync
+ * precisa: o saldo de um endereço é público na blockchain. Frase de
+ * recuperação e chave privada são recusadas na hora e apagadas do campo:
+ * elas dão acesso aos fundos e nunca podem chegar à planilha.
+ *
+ * A caixa (Hold, Risco...) é texto livre, como a dos CDBs, e pode repetir o
+ * nome de uma caixa de renda fixa: uma caixa mistura classes.
+ */
+function CadCarteiras({carteiras,posicoes,ajustes,status,nomesCaixas,onCarteiras,onIgnorar,
+  onPedirSync,pedindoSync,onConfirmar,isMobile}){
+  const [novo,setNovo]=useState({endereco:"",caixa:"",rotulo:""});
+  const [aviso,setAviso]=useState("");
+  const cr=carteirasCripto(carteiras,posicoes,ajustes);
+  const st=status||{};
+  const rede=redeDoEndereco(novo.endereco);
+  const repetida=!!novo.endereco.trim()&&carteiras.some(c=>c.endereco.toLowerCase()===novo.endereco.trim().toLowerCase());
+  const podeAdicionar=!!rede&&!repetida;
+  const ativas=cr.carteiras.filter(c=>c.ativa).length;
+  const lidas=cr.carteiras.filter(c=>c.ativa&&c.lida).length;
+  const nomes=[...new Set([...carteiras.map(c=>c.caixa).filter(Boolean),...(nomesCaixas||[])])];
+
+  const digitar=v=>{
+    if(pareceSegredo(v)){
+      setNovo(n=>({...n,endereco:""}));
+      setAviso("Isto parece uma frase de recuperação ou uma chave privada, e elas dão acesso aos fundos. O campo foi apagado. Aqui vai só o endereço público da carteira.");
+      return;
+    }
+    setAviso("");
+    setNovo(n=>({...n,endereco:v}));
+  };
+  const adicionar=()=>{
+    if(!podeAdicionar) return;
+    onCarteiras([...carteiras,{id:uid(),endereco:novo.endereco.trim(),rede,caixa:novo.caixa.trim(),
+      rotulo:novo.rotulo.trim(),ativa:true}]);
+    setNovo({endereco:"",caixa:novo.caixa,rotulo:""});
+  };
+  const editar=(id,patch)=>onCarteiras(carteiras.map(c=>c.id===id?{...c,...patch}:c));
+  const campo=isMobile?inpM:inp;
+
+  const linhaPos=(p,acao)=>(
+    <div key={p.chave} className="flex items-center gap-2 py-1.5">
+      <div className="min-w-0 flex-1">
+        <span className="text-body font-medium">{p.simbolo}</span>
+        <span className="text-meta text-gf-text-dim"> · {ROTULO_CHAIN[p.chain]||p.chain}</span>
+        {p.nome&&p.nome!==p.simbolo&&<div className="truncate text-meta text-gf-text-muted">{p.nome}</div>}
+      </div>
+      <div className="shrink-0 text-right">
+        <div className="text-body tabular-nums">{p.valorBrl!=null?fmtBRL(p.valorBrl):"sem preço"}</div>
+        <div className="text-meta text-gf-text-muted tabular-nums">{fmtQtd(p.qtd)}</div>
+      </div>
+      {acao}
+    </div>
+  );
+  const botaoTok=(rotulo,titulo,fn)=>(
+    <button onClick={fn} title={titulo}
+      className="gf-btn shrink-0 rounded-lg border border-gf-border px-2 py-1 text-meta text-gf-text-dim hover:text-gf-text">
+      {rotulo}
+    </button>
+  );
+
+  return(
+    <div className={cn(CARTAO_E2,"max-w-[820px]")}>
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-72">
+          <div className="text-strong font-semibold">Carteiras</div>
+          <div className="text-small text-gf-text-dim">
+            O saldo vem da blockchain pelo endereço público: em todo sync e às 23h, a foto do dia.
+            Nenhuma senha, frase de recuperação ou chave privada.
+          </div>
+        </div>
+        <Btn small active onClick={onPedirSync} disabled={pedindoSync}
+          title="Pede um sync ao Apps Script. Ele roda em até 5 minutos.">
+          {pedindoSync?"Pedindo…":"🔄 Ler agora"}
+        </Btn>
+      </div>
+
+      <div className="mt-2 text-meta text-gf-text-muted">
+        {st.cripto_sync?`Lidas ${tempoRelativo(st.cripto_sync)}`:"Ainda não lidas"}
+        {ativas>0?` · ${lidas} de ${ativas} ${ativas===1?"carteira ativa":"carteiras ativas"} com saldo lido`:""}
+      </div>
+      {st.cripto_erro&&(
+        <div className="mt-2 flex items-start gap-2 rounded-lg border border-gf-amber-100 bg-gf-amber-50 px-3 py-2 text-small text-gf-amber-600">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0"/>
+          <span className="min-w-0 break-words">{st.cripto_erro}</span>
+        </div>
+      )}
+
+      {cr.caixas.length>0&&(
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          <span className="rounded-full border border-gf-teal-100 bg-gf-teal-50 px-2.5 py-1 text-meta text-gf-teal-600">
+            <b>Cripto</b> <span className="tabular-nums">{fmtBRL(cr.total)}</span>
+          </span>
+          {cr.caixas.map(c=>(
+            <span key={c.chave} className="rounded-full border border-gf-border px-2.5 py-1 text-meta">
+              <b>{c.nome}</b> <span className="tabular-nums">{fmtBRL(c.total)}</span>
+              <span className="text-gf-text-dim"> · {c.carteiras} {c.carteiras===1?"carteira":"carteiras"}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <datalist id="gf-caixas-cripto">{nomes.map(n=><option key={n} value={n}/>)}</datalist>
+      <div className="mt-3 rounded-xl border border-gf-border-soft bg-gf-surface-alt p-3">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_140px_160px_auto]">
+          <input value={novo.endereco} onChange={e=>digitar(e.target.value)} aria-label="Endereço da carteira"
+            placeholder="Endereço público (Solana, 0x… ou Bitcoin)" spellCheck={false} autoComplete="off"
+            onKeyDown={e=>{if(e.key==="Enter") adicionar();}} style={campo}/>
+          <input value={novo.caixa} list="gf-caixas-cripto" onChange={e=>setNovo(n=>({...n,caixa:e.target.value}))}
+            aria-label="Caixa" placeholder="Caixa (ex.: Hold)" style={campo}/>
+          <input value={novo.rotulo} onChange={e=>setNovo(n=>({...n,rotulo:e.target.value}))}
+            aria-label="Rótulo" placeholder="Rótulo (ex.: Phantom 1)" style={campo}/>
+          <Btn active onClick={adicionar} disabled={!podeAdicionar} style={isMobile?{minHeight:40,justifyContent:"center"}:undefined}>
+            <Plus className="size-3.5"/>Adicionar
+          </Btn>
+        </div>
+        <div className={cn("mt-1.5 text-meta",aviso?"text-gf-red-600":"text-gf-text-muted")}>
+          {aviso||(!novo.endereco.trim()?"A rede sai do formato do endereço."
+            :repetida?"Esta carteira já está cadastrada."
+            :rede?`Rede: ${ROTULO_REDE[rede]}`
+            :"Formato não reconhecido. Aceita Solana, Ethereum/Base/Arbitrum (0x…) e Bitcoin.")}
+        </div>
+      </div>
+
+      {carteiras.length===0&&(
+        <p className="mt-3 mb-0 text-small text-gf-text-muted">Nenhuma carteira cadastrada.</p>
+      )}
+      <div className="mt-2">
+        {cr.carteiras.map(c=>(
+          <div key={c.id} className={cn("border-b border-gf-border-soft py-3 last:border-b-0",!c.ativa&&"opacity-60")}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="min-w-0 flex-1 basis-56">
+                <div className="flex items-center gap-1.5 text-body font-medium">
+                  <span className="tabular-nums">{c.lida?fmtBRL(c.total):"—"}</span>
+                  <span className="truncate font-normal text-gf-text-dim">· {ROTULO_REDE[c.rede]||"rede desconhecida"}</span>
+                </div>
+                <div className="truncate text-meta text-gf-text-muted" title={c.endereco}>
+                  {abrevEnd(c.endereco)} · {!c.ativa?"pausada: não é lida nem soma"
+                    :c.lida?`lida ${tempoRelativo(c.lidoEm)}`:"ainda não lida: entra no próximo sync"}
+                </div>
+              </div>
+              <input value={c.rotulo} onChange={e=>editar(c.id,{rotulo:e.target.value})} aria-label="Rótulo"
+                placeholder="Rótulo" style={{...campo,maxWidth:isMobile?undefined:170}}/>
+              <input value={c.caixa} list="gf-caixas-cripto" onChange={e=>editar(c.id,{caixa:e.target.value})}
+                aria-label="Caixa" placeholder="Caixa"
+                style={{...campo,maxWidth:isMobile?undefined:130,borderColor:c.caixa?C.border:C.amber600}}/>
+              <div className="flex shrink-0 gap-1.5">
+                {botaoTok(c.ativa?"Pausar":"Retomar",c.ativa?"Parar de ler e de somar, sem apagar":"Voltar a ler",
+                  ()=>editar(c.id,{ativa:!c.ativa}))}
+                <button aria-label="Remover carteira" title="Remover"
+                  onClick={()=>onConfirmar({titulo:"Remover esta carteira?",
+                    texto:`${c.rotulo||abrevEnd(c.endereco)}: deixa de ser lida e de somar. O histórico de dias anteriores fica na planilha.`,
+                    onConfirm:()=>onCarteiras(carteiras.filter(x=>x.id!==c.id))})}
+                  className="gf-btn rounded-lg border border-gf-border p-1.5 text-gf-text-muted hover:text-gf-red-600">
+                  <X className="size-3.5"/>
+                </button>
+              </div>
+            </div>
+            {c.lida&&(
+              <details className="mt-1.5">
+                <summary className="cursor-pointer text-meta text-gf-text-dim">
+                  {c.avaliadas.length} {c.avaliadas.length===1?"posição":"posições"}
+                  {c.semValor.length>0?` · ${c.semValor.length} sem valor`:""}
+                  {c.ignoradas.length>0?` · ${c.ignoradas.length} ignorada${c.ignoradas.length>1?"s":""}`:""}
+                </summary>
+                <div className="mt-1 border-l border-gf-border-soft pl-3">
+                  {c.avaliadas.map(p=>linhaPos(p,botaoTok("Ignorar","Não contar este token, em nenhuma carteira",()=>onIgnorar(p.chave,true))))}
+                  {c.ignoradas.length>0&&(
+                    <div className="mt-1.5">
+                      <div className="text-micro uppercase tracking-wide text-gf-text-muted">Ignoradas</div>
+                      {c.ignoradas.map(p=>linhaPos(p,botaoTok("Contar","Voltar a contar este token",()=>onIgnorar(p.chave,false))))}
+                    </div>
+                  )}
+                  {c.semValor.length>0&&(
+                    <details className="mt-1.5">
+                      <summary className="cursor-pointer text-meta text-gf-text-muted">
+                        {c.semValor.length} sem preço ou abaixo de {fmtBRL(CR_VALOR_MIN)}: quase sempre spam de airdrop. Não somam.
+                      </summary>
+                      {c.semValor.map(p=>linhaPos(p,null))}
+                    </details>
+                  )}
+                </div>
+              </details>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function TelaFuturo(pp){
   const{mesRef,futuros,recorrentes,encerrados,compras,renda,onEncerrar,onVerMes}=pp;
   const max=Math.max(1,...futuros.map(f=>f.total));
@@ -4301,7 +4604,7 @@ export default function App(){
   const [rascunho,setRascunho]=useState({});
   const [sortLanc,toggleLanc,definirLanc]=useSort();
   // Subseção de Cadastros (plano, categorias, pessoas, cartões, conexão).
-  const [cadVista,setCadVista]=useState("plano");
+  const [cadVista,setCadVista]=useState(parametroLocal("cad")||"plano");
   // Sem cartão ainda: cai no mês do calendário e loadAllData corrige depois,
   // já com o dia de fechamento em mãos.
   const [mesRef,setMesRef]=useState(()=>mesAtualKey());
@@ -4320,6 +4623,9 @@ export default function App(){
   const [ofInvest,setOfInvest]=useState([]);
   const [ofInvestHist,setOfInvestHist]=useState([]);
   const [ofInvestMov,setOfInvestMov]=useState([]);
+  // Cripto (E3-H1): as carteiras são do app; as posições, do Apps Script.
+  const [carteiras,setCarteiras]=useState([]);
+  const [crPosicoes,setCrPosicoes]=useState([]);
   const [ajustes,setAjustes]=useState({});
   const [pedindoSync,setPedindoSync]=useState(false);
   const [parcelaMes,setParcelaMes]=useState(null);
@@ -4418,6 +4724,15 @@ export default function App(){
     clearTimeout(pessoasTimer.current);
     pessoasTimer.current=setTimeout(()=>{
       gravarSimples("PESSOAS!A2:A","PESSOAS!A2",lista.map(n=>[n]),"pessoas");
+    },1200);
+  },[gravarSimples]);
+
+  const carteirasTimer=useRef(null);
+  const syncCarteiras=useCallback(lista=>{
+    clearTimeout(carteirasTimer.current);
+    carteirasTimer.current=setTimeout(()=>{
+      gravarSimples("CRIPTO_CARTEIRAS!A2:E","CRIPTO_CARTEIRAS!A2",
+        lista.filter(c=>c.endereco).map(carteiraToRow),"carteiras");
     },1200);
   },[gravarSimples]);
 
@@ -4559,7 +4874,7 @@ export default function App(){
       // Uma aba por vez: com Promise.all, uma única aba faltando derrubaria a
       // leitura inteira e o Open Finance sumiria da tela sem erro visível.
       let ofTx=[],ofCards=[],ofBills=[],ofAdj={},ofSt={},listaPessoas=[],mapaPago={},listaMetas=[];
-      let ofInv=[],ofInvH=[],ofInvM=[];
+      let ofInv=[],ofInvH=[],ofInvM=[],listaCarteiras=[],crPos=[];
       const lerAba=async(faixa,fn)=>{
         try{ return fn(await sheetsGet(faixa)); }
         catch(e){ console.warn(`Aba ${faixa.split("!")[0]} ausente ou ilegível.`,e); }
@@ -4583,6 +4898,8 @@ export default function App(){
         lerAba("OF_INVESTIMENTOS!A2:O",rows=>{ofInv=rows.filter(r=>r[0]).map(rowToInvest);}),
         lerAba("OF_INVEST_HIST!A2:G",  rows=>{ofInvH=rows.filter(r=>r[1]).map(rowToInvestHist);}),
         lerAba("OF_INVEST_MOV!A2:I",   rows=>{ofInvM=rows.filter(r=>r[0]).map(rowToInvestMov);}),
+        lerAba("CRIPTO_CARTEIRAS!A2:E",rows=>{listaCarteiras=rows.filter(r=>String(r[0]||"").trim()).map(rowToCarteira);}),
+        lerAba("CR_POSICOES!A2:L",     rows=>{crPos=rows.filter(r=>r[0]).map(rowToCrPosicao);}),
       ]);
       setOfTransacoes(ofTx);
       setOfCartoes(ofCards);
@@ -4595,6 +4912,8 @@ export default function App(){
       setOfInvest(ofInv);
       setOfInvestHist(ofInvH);
       setOfInvestMov(ofInvM);
+      setCarteiras(listaCarteiras);
+      setCrPosicoes(crPos);
 
       const mesesOF=new Set(ofTx.map(t=>t.mesRef).filter(Boolean));
       const allMeses=new Set([...Object.keys(byMesRD),...Object.keys(byMesInv),
@@ -4655,9 +4974,10 @@ export default function App(){
         (await sheetsGet("OF_STATUS!A2:B")).filter(r=>r[0]).forEach(r=>{st[r[0]]=r[1];});
         const marca=marcaDoSync(st);
         if(!marca||marca===marcaOF.current) return;
-        const [tx,cards,bills,inv,invH,invM]=await Promise.all([
+        const [tx,cards,bills,inv,invH,invM,crPos]=await Promise.all([
           sheetsGet("OF_TRANSACOES!A2:P"),sheetsGet("OF_CARTOES!A2:H"),sheetsGet("OF_FATURAS!A2:F"),
           sheetsGet("OF_INVESTIMENTOS!A2:O"),sheetsGet("OF_INVEST_HIST!A2:G"),sheetsGet("OF_INVEST_MOV!A2:I"),
+          sheetsGet("CR_POSICOES!A2:L"),
         ]);
         const ofTx=tx.filter(r=>r[0]).map(rowToOfTx);
         // Leitura que falhou volta vazia (sheetsGet devolve [] em erro). Trocar a
@@ -4669,6 +4989,8 @@ export default function App(){
         setOfInvest(inv.filter(r=>r[0]).map(rowToInvest));
         setOfInvestHist(invH.filter(r=>r[1]).map(rowToInvestHist));
         setOfInvestMov(invM.filter(r=>r[0]).map(rowToInvestMov));
+        // Leitura vazia não apaga as posições: igual à fatura acima.
+        if(crPos.length) setCrPosicoes(crPos.filter(r=>r[0]).map(rowToCrPosicao));
         setOfStatus(st);
         // Mês que só existe no Open Finance (fatura nova) ganha balde vazio,
         // para aparecer no seletor como no carregamento inicial.
@@ -5067,6 +5389,8 @@ export default function App(){
     investErro:String(ofStatus.invest_erro||""),
   };
   const definirCaixa=(id,nome)=>setAjuste("INV",id,{apelido:nome});
+  const salvarCarteiras=lista=>{setCarteiras(lista);syncCarteiras(lista);};
+  const ignorarToken=(chave,val)=>setAjuste("TOKEN",chave,{ignorada:val});
   const hBanco=horasDesde(pluggyEm);
   const pendencias=pendenciasDoMes({
     erroSync,faturasPendentes,divergentes:divergentesBanco,
@@ -5405,7 +5729,7 @@ export default function App(){
         {/* CADASTROS — o que muda devagar: plano, categorias, pessoas, cartões e a conexão. */}
         {tela==="cad"&&(
           <div className="mb-4 flex flex-wrap gap-1.5">
-            {[["plano","Plano"],["categorias","Categorias e dicionário"],["pessoas","Pessoas"],["caixas","Caixas"],["cartoes","Cartões"],["conexao","Conexão"]].map(([k,l])=>(
+            {[["plano","Plano"],["categorias","Categorias e dicionário"],["pessoas","Pessoas"],["caixas","Caixas"],["carteiras","Carteiras"],["cartoes","Cartões"],["conexao","Conexão"]].map(([k,l])=>(
               <Chip key={k} on={cadVista===k} onClick={()=>setCadVista(k)}>{l}</Chip>
             ))}
           </div>
@@ -5420,6 +5744,12 @@ export default function App(){
         {tela==="cad"&&cadVista==="caixas"&&(
           <CadCaixas invest={ofInvest} ajustes={ajustes} metasVig={metasVigentes(metas,mesRef).metas}
             onCaixa={definirCaixa} isMobile={isMobile}/>
+        )}
+        {tela==="cad"&&cadVista==="carteiras"&&(
+          <CadCarteiras carteiras={carteiras} posicoes={crPosicoes} ajustes={ajustes} status={ofStatus}
+            nomesCaixas={caixasDe(ofInvest,ajustes,{}).caixas.map(c=>c.nome)}
+            onCarteiras={salvarCarteiras} onIgnorar={ignorarToken}
+            onPedirSync={pedirSync} pedindoSync={pedindoSync} onConfirmar={setConfirmar} isMobile={isMobile}/>
         )}
         {tela==="cad"&&cadVista==="cartoes"&&(
           <div className={cn(CARTAO_E2,"max-w-[720px]")}>

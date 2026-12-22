@@ -77,6 +77,10 @@ const alvos = [
   'function evolucaoCaixas(', 'function periodoDoMes(', 'function movimentosDoPeriodo(',
   // Dados novos do sincronizador sem F5
   'function marcaDoSync(',
+  // E3-H1 (carteiras de cripto)
+  'function uid(', 'function redeDoEndereco(', 'function pareceSegredo(', 'function chaveToken(',
+  'function rowToCarteira(', 'function carteiraToRow(', 'function rowToCrPosicao(',
+  'function tokenIgnorado(', 'function carteirasCripto(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -93,9 +97,10 @@ const linhas = [
   extrairLinha('const ehMesKey='),
   extrairLinha('const GRUPOS='),
   extrairLinha('const SENTIDO_GRUPO='),
+  extrairLinha('const CR_VALOR_MIN='),
 ].filter(Boolean);
 ok('todas as funções alvo foram encontradas', faltou.length === 0, faltou.join(', '));
-ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 8);
+ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 9);
 
 const ctx = {};
 vm.createContext(ctx);
@@ -1650,9 +1655,11 @@ console.log('\n=== 30. Recorrentes ativos e "a receber" ===');
 // ── 31. Dados novos do sincronizador, sem F5 ────────────────────────────────
 console.log('\n=== 31. Recarga das abas do Apps Script ===');
 {
-  eq('marca: último sync + investimentos',
-    ctx.marcaDoSync({ ultimo_sync: '2026-12-22T15:46:00Z', invest_sync: '2026-12-22T15:46:30Z' }),
-    '2026-12-22T15:46:00Z|2026-12-22T15:46:30Z');
+  eq('marca: último sync + investimentos + cripto',
+    ctx.marcaDoSync({ ultimo_sync: '2026-12-22T15:46:00Z', invest_sync: '2026-12-22T15:46:30Z', cripto_sync: '2026-12-22T23:05:00Z' }),
+    '2026-12-22T15:46:00Z|2026-12-22T15:46:30Z|2026-12-22T23:05:00Z');
+  ok('cripto sozinha muda a marca (o gatilho das 23h não passa pelo Pluggy)',
+    ctx.marcaDoSync({ ultimo_sync: 'a', cripto_sync: 'b' }) !== ctx.marcaDoSync({ ultimo_sync: 'a', cripto_sync: 'c' }));
   eq('sem OF_STATUS não há marca (não troca nada na tela)', ctx.marcaDoSync({}), '');
   eq('status nulo também', ctx.marcaDoSync(null), '');
   ok('investimento sozinho muda a marca',
@@ -1672,6 +1679,64 @@ console.log('\n=== 31. Recarga das abas do Apps Script ===');
   ok('sem token válido não chama a API (o getToken abriria o popup)', /!getStoredToken\(\)\) return/.test(bloco));
   ok('não grava nada na planilha', !/sheets(Append|Clear|Update)\(/.test(bloco));
   ok('leitura vazia não substitui a fatura', /if\(!ofTx\.length\) return/.test(bloco));
+}
+
+// ── 32. Cripto: carteiras e saldos (E3-H1) ──────────────────────────────────
+// Endereços e valores FICTÍCIOS: o repositório é público.
+console.log('\n=== 32. Carteiras de cripto ===');
+{
+  const SOL = 'Fake1111111111111111111111111111111111111', EVM = '0x' + 'ab'.repeat(20);
+  eq('rede: Solana', ctx.redeDoEndereco(SOL), 'SOLANA');
+  eq('rede: EVM', ctx.redeDoEndereco(EVM), 'EVM');
+  eq('rede: BTC legado', ctx.redeDoEndereco('1' + 'A'.repeat(30)), 'BTC');
+  eq('rede: formato desconhecido', ctx.redeDoEndereco('meu endereço'), '');
+  // A trava mais importante da tela: segredo não pode chegar à planilha.
+  ok('frase de 12 palavras é recusada', ctx.pareceSegredo(Array(12).fill('palavra').join(' ')));
+  ok('frase de 24 palavras é recusada', ctx.pareceSegredo(Array(24).fill('abc').join('  ')));
+  ok('chave privada EVM (64 hex) é recusada', ctx.pareceSegredo('0x' + 'c'.repeat(64)));
+  ok('chave privada EVM sem 0x é recusada', ctx.pareceSegredo('d'.repeat(64)));
+  ok('chave privada Solana (base58 de 88) é recusada', ctx.pareceSegredo('5'.repeat(88)));
+  ok('endereço Solana passa', !ctx.pareceSegredo(SOL));
+  ok('endereço EVM passa', !ctx.pareceSegredo(EVM));
+  eq('chave do token igual à do Apps Script', ctx.chaveToken('base', '0xABC'), 'base:0xabc');
+
+  const c1 = ctx.rowToCarteira([SOL, '', 'Hold', 'Phantom', 'SIM']);
+  eq('carteira: rede deduzida quando a coluna vem vazia', c1.rede, 'SOLANA');
+  eq('carteira: ativa', c1.ativa, true);
+  eq('carteira pausada', ctx.rowToCarteira([EVM, 'EVM', 'Risco', '', 'NAO']).ativa, false);
+  eq('carteiraToRow segue endereco, rede, caixa, rotulo, ativa',
+    ctx.carteiraToRow({ endereco: EVM, rede: '', caixa: 'Risco', rotulo: 'MM', ativa: false }),
+    [EVM, 'EVM', 'Risco', 'MM', 'NAO']);
+
+  const pos = [
+    ctx.rowToCrPosicao([SOL, 'solana', 'nativo', 'SOL', 'Solana', '2.5', '60', '150', '847,50', 'helius', '2026-12-22T18:00:00Z', '']),
+    ctx.rowToCrPosicao([SOL, 'solana', 'MintP', 'PONKE', 'PONKE', '1000', '0.01', '10', '56,50', 'helius', '2026-12-22T18:00:00Z', '']),
+    ctx.rowToCrPosicao([SOL, 'solana', 'MintS', 'SPAM', 'spam', '5', '', '', '', 'helius', '2026-12-22T18:00:00Z', '']),
+    ctx.rowToCrPosicao([EVM, 'base', '0xdust', 'NATO', '', '740000', '2.09e-8', '0.02', '0,09', 'alchemy', '2026-12-22T18:00:00Z', '']),
+    ctx.rowToCrPosicao([EVM, 'ethereum', 'nativo', 'ETH', 'Ether', '0.1', '1500', '150', '1.234,56', 'alchemy', '2026-12-22T18:00:00Z', '']),
+  ];
+  eq('preço em notação JS', pos[3].precoUsd, 2.09e-8);
+  eq('valor formatado pela planilha', pos[4].valorBrl, 1234.56);
+  eq('sem preço: valor nulo', pos[2].valorBrl, null);
+  const aj = { 'TOKEN:solana:MintP': { ignorada: true } };
+  const r = ctx.carteirasCripto([c1, ctx.rowToCarteira([EVM, 'EVM', 'Risco', '', 'SIM'])], pos, aj);
+  const sol = r.carteiras[0], evm = r.carteiras[1];
+  eq('Solana: só o SOL soma (PONKE ignorado)', sol.total, 847.5);
+  eq('ignorado vai para a lista dele', sol.ignoradas.map(p => p.simbolo).join(), 'PONKE');
+  eq('sem preço vai para "sem valor"', sol.semValor.map(p => p.simbolo).join(), 'SPAM');
+  eq('poeira abaixo de R$ 1 também é "sem valor"', evm.semValor.map(p => p.simbolo).join(), 'NATO');
+  eq('total da cripto', Math.round(r.total * 100) / 100, 2082.06);
+  eq('total por caixa, maior primeiro', r.caixas.map(c => c.nome), ['Risco', 'Hold']);
+  const pausada = ctx.carteirasCripto([{ ...c1, ativa: false }], pos, {});
+  eq('carteira pausada não soma', pausada.total, 0);
+  eq('carteira nunca lida', ctx.carteirasCripto([{ ...c1, endereco: 'outra' }], pos, {}).carteiras[0].lida, false);
+
+  // O campo do endereço apaga o que parecer segredo antes de entrar no estado.
+  const iComp = src.indexOf('function CadCarteiras(');
+  const comp = iComp >= 0 ? src.slice(iComp, src.indexOf('function TelaFuturo(', iComp)) : '';
+  ok('CadCarteiras: segredo apaga o campo e não entra no estado',
+     /if\(pareceSegredo\(v\)\)\{[\s\S]*?endereco:""[\s\S]*?return;/.test(comp));
+  ok('CadCarteiras: nome de token é texto, nunca link', !/<a\s|href=/.test(comp));
 }
 
 console.log('\n' + '='.repeat(52));

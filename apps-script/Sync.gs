@@ -598,8 +598,13 @@ function sincronizar(motivo) {
       Logger.log('Aviso: investimentos não sincronizaram: ' + eInv);
     }
 
+    // Cripto (E3-H1): mesma regra, depois de tudo e em try próprio (_crStatus).
+    // Carteira fora do ar, chave vencida ou API mudando de formato não podem
+    // custar a fatura.
+    var cripto = _crStatus(sincronizarCripto);
+
     var segundos = Math.round((new Date() - inicio) / 1000);
-    statusGravar(Object.assign(invest, {
+    statusGravar(Object.assign(invest, cripto, {
       ultimo_sync: new Date(),
       ultimo_sync_motivo: motivo,
       ultimo_sync_resumo: cartoes.length + ' cartões · ' + res.gravadas + ' transações · ' +
