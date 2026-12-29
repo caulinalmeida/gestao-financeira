@@ -1828,6 +1828,19 @@ function entrouNoAporte(sug,mov,pt,al,cripto){
  *
  * Cada item diz para onde ir resolver (`ir`). Ordem: erro, aviso, informação.
  */
+function explicarErroSync(msg){
+  // Erro de autorização do Apps Script dito em português, com o que fazer. O
+  // projeto GCP do script está em modo de teste, e lá a autorização vence 7 dias
+  // depois do consentimento: o gatilho continua rodando e gravando na planilha,
+  // mas sem UrlFetchApp nada sai para fora (Pluggy, cripto, mercado e o próprio
+  // aviso de falha no Telegram). Visto em 26/12/2026. Outro erro volta intacto.
+  const s=String(msg||"");
+  if(/do not have permission to call|authorization is required|troubleshooting#authorization|permissão para chamar|autorização é necessária/i.test(s))
+    return "A autorização do Apps Script venceu: o sync não consegue mais chamar o Pluggy, nem cripto, mercado e Telegram. "+
+      "Na planilha, Extensões › Apps Script, rode testarConexao e aceite todas as permissões.";
+  return s;
+}
+
 function pendenciasDoMes(e){
   const out=[];
   const p=(nivel,titulo,detalhe,ir,acao)=>out.push({nivel,titulo,detalhe,ir,acao});
@@ -4675,7 +4688,7 @@ function CadCarteiras({carteiras,posicoes,ajustes,status,nomesCaixas,onCarteiras
       {st.cripto_erro&&(
         <div className="mt-2 flex items-start gap-2 rounded-lg border border-gf-amber-100 bg-gf-amber-50 px-3 py-2 text-small text-gf-amber-600">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0"/>
-          <span className="min-w-0 break-words">{st.cripto_erro}</span>
+          <span className="min-w-0 break-words">{explicarErroSync(st.cripto_erro)}</span>
         </div>
       )}
 
@@ -5495,7 +5508,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
             <div className="mt-1 text-title font-bold tabular-nums">{ativas} <span className="text-lead font-semibold text-gf-text-dim">{ativas===1?"endereço":"endereços"}</span></div>
             <KV itens={[["Última leitura",quando(st.cripto_sync)],["Tokens sem valor",`${semValor} (não somam)`],
               ["Ignorados por você",String(ignoradas)]]}/>
-            {st.cripto_erro&&<p className="mt-2 mb-0 text-meta break-words text-gf-amber-600">{st.cripto_erro}</p>}
+            {st.cripto_erro&&<p className="mt-2 mb-0 text-meta break-words text-gf-amber-600">{explicarErroSync(st.cripto_erro)}</p>}
             <div className="flex-1"/>
             <button onClick={()=>onIr("carteiras")} className="gf-btn mt-3 inline-flex items-center gap-0.5 self-start text-small text-gf-teal-600">
               Carteiras<ChevronRight className="size-3.5"/>
@@ -5513,7 +5526,7 @@ function TelaInvest({patrimonio:pt,cr,precos,hist,carteiras,ajustes,reserva:r,ma
         ):(
           <div className={CARTAO_E2}><p className="m-0 text-small text-gf-text-dim">Sem leitura de mercado ainda: o Apps Script lê a Coin Metrics uma vez por dia (no primeiro sync e às 23h).</p></div>
         )}
-        {st.mercado_erro&&<p className="mt-2 mb-0 text-meta break-words text-gf-amber-600">Mercado: {st.mercado_erro}</p>}
+        {st.mercado_erro&&<p className="mt-2 mb-0 text-meta break-words text-gf-amber-600">Mercado: {explicarErroSync(st.mercado_erro)}</p>}
         <p className="mt-2 mb-0 text-meta text-gf-text-muted">
           Zona não é previsão: a estatística mostra a dispersão do que veio depois de dias parecidos. Por isso a zona aquecida só realiza junto com a banda.
         </p>
@@ -6942,7 +6955,7 @@ export default function App(){
   const ultimoSync=ofStatus["ultimo_sync"]||"";
   // Quando o Pluggy foi ao banco — diferente de quando nós lemos o Pluggy.
   const pluggyEm=ofStatus["pluggy_atualizado_em"]||"";
-  const erroSync=ofStatus["ultimo_erro"]||"";
+  const erroSync=explicarErroSync(ofStatus["ultimo_erro"]);
 
 
   // O checklist usa a fatura FECHADA e SEMPRE ignora o que foi marcado como

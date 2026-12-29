@@ -99,6 +99,8 @@ const alvos = [
   'function criptoNoPeriodo(',
   // E3-H8 (Telegram)
   'function rowToTgAviso(', 'function aplicarTelegram(', 'const AVISO_PADRAO=', 'function configAvisos(', 'function definirAviso(',
+  // Autorização do Apps Script vencida (26/12/2026)
+  'function explicarErroSync(',
 ];
 const pedacos = [];
 let faltou = [];
@@ -2190,6 +2192,19 @@ console.log('\n=== 39. Telegram: a decisão chega nos ajustes ===');
   eq('AVISO com chave desconhecida é aviso', ctx.avisosMetas([{ tipo: 'AVISO', chave: 'XYZ', valor: 1 }]).length, 1);
   ok('o app lê TG_AVISOS no carregamento e na releitura sem F5', (src.match(/TG_AVISOS!A2:P/g) || []).length === 2);
   ok('o app não escreve no TG_AVISOS (é do Apps Script)', !/sheets(Append|Clear|Update)\("TG_AVISOS/.test(src));
+}
+
+// ── 40. Autorização do Apps Script vencida ──────────────────────────────────
+console.log('\n=== 40. Autorização do Apps Script vencida ===');
+{
+  const real = 'You do not have permission to call UrlFetchApp.fetch. Required permissions: https://www.googleapis.com/auth/script.external_request. For more information, see https://developers.google.com/apps-script/guides/support/troubleshooting#authorization-is';
+  ok('o erro real de 26/12 vira instrução em português', /autorização do Apps Script venceu/.test(ctx.explicarErroSync(real)) && /testarConexao/.test(ctx.explicarErroSync(real)));
+  ok('dentro de outro texto (cripto_erro) também', /venceu/.test(ctx.explicarErroSync('sem câmbio US$→R$: CoinGecko ' + real + ' · sem câmbio')));
+  ok('a mensagem em português do Apps Script também', /venceu/.test(ctx.explicarErroSync('Você não tem permissão para chamar UrlFetchApp.fetch.')));
+  eq('outro erro volta intacto', ctx.explicarErroSync('Pluggy 500: Internal Server Error'), 'Pluggy 500: Internal Server Error');
+  eq('vazio continua vazio (o app usa como booleano)', ctx.explicarErroSync(undefined), '');
+  ok('os quatro lugares que mostram erro do sync passam pela tradução',
+    /const erroSync=explicarErroSync\(/.test(src) && (src.match(/explicarErroSync\(st\.(cripto|mercado)_erro\)/g) || []).length === 3);
 }
 
 console.log('\n' + '='.repeat(52));
