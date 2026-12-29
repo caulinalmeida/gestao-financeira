@@ -221,14 +221,31 @@ Estrutura obrigatória, não simplificar:
 > Variáveis) continua marcando cada linha por trás — é o que alimenta
 > `estaPago` e, por ele, o "Na mão".
 
-### Recorrentes (tela Futuro)
-- **Ativo não é só o que está na fatura do mês.** `recorrentesAtivos()` olha a base de cartão do mês aberto e dos **três anteriores**: entra o que foi cobrado como RECORRENTE no mês aberto ou no anterior, ou em pelo menos **dois** meses da janela. Só a fatura aberta deixava a lista quase vazia no começo do mês (em janeiro/27, duas assinaturas), e o seguro do carro, cobrado perto do fechamento, pula de fatura. As duas vezes seguram o gasto avulso que o dicionário marca como RECORRENTE (um posto num mês só)
-- O valor é o da cobrança **mais recente** (assinatura reajusta). Conta fixa vem só do mês aberto, porque é lançada à mão
-- **Encerrar** continua sendo o caminho para quem cancelou; sem ele, o item sai sozinho quando a janela deixa de vê-lo. Assinatura **anual** não entra: quatro meses não bastam para vê-la
-- Mercado e combustível aparecem porque o dicionário os classifica como RECORRENTE. É decisão do usuário: mudar para VARIÁVEL no dicionário, ou Encerrar, tira da projeção
+### A linha do tempo (tela Futuro)
+`linhaDoTempo(entrada)` é a função pura; a tela é `TelaFuturo`. Reescrita em 29/12/2026, porque a versão
+anterior misturava o que já aconteceu com o que era projeção. Nada é armazenado.
+- **Ancorada em hoje, não no seletor de mês** (`mesAtualKey(ofCartoes)`), e o seletor some nesta tela: quatro
+  meses antes, o de agora e oito depois. O mês clicado só abre a composição dele.
+- **Três certezas, e tudo na tela separa por elas:** `real` (já caiu: compra com data até hoje, mês passado, ou
+  conta marcada paga no Pagar), `certo` (parcela contratada, do banco ou digitada à mão como "(14/21)", e conta já
+  lançada e não paga) e `est` (assinatura, conta fixa sem lançamento, dia a dia e o aporte do plano).
+- **Cinco tipos** (`TIPOS_TEMPO`): contas, assinaturas, parcelas, dia a dia e investimento. O total de mês passado é o
+  do `calcMetas`, para não haver dois números para o mesmo mês (conferido nos dados reais e no QA, seção 41).
+- **Assinatura** é o RECORRENTE do cartão **fora das categorias de consumo** (`CONSUMO`: mercado, combustível...) e
+  com uma cobrança só na maioria dos meses. Está ativa se foi cobrada no mês de agora, no anterior ou em dois dos
+  últimos quatro; as duas vezes seguram o gasto avulso marcado como RECORRENTE. Depois de reconhecida, **o nome vence
+  a classificação**: a cobrança que o dicionário deixou como VARIÁVEL contava duas vezes, na assinatura e na média.
+  O valor previsto é o da cobrança **mais recente** (reajuste). Assinatura **anual** não aparece.
+- **Dia a dia** é a média dos três últimos meses fechados. No mês de agora entra só a fração do ciclo que falta até o
+  fechamento; fatura fechada não tem mais nada a estimar.
+- **Envelope não conta duas vezes:** categoria de consumo que já é conta fixa (o envelope do C6) sai da média.
+- **Conta fixa e renda sem lançamento repetem o último mês lançado**; lançado o mês, vale o lançado.
+- **Encerrar** tira o item da previsão a partir do mês que vem (`OF_AJUSTES`, tipo `REC`), e é reversível.
+- A sobra do mês de agora é **menor** que a da tela Mês, porque desconta as estimativas. A tela diz a diferença.
+- O cartão "O que vem pela frente", na tela Mês, sai da mesma função.
 
 ### Parcelas (tela Futuro)
-Projeta as parcelas futuras a partir de `OF_TRANSACOES`, **sem armazenar nada novo**.
+`projetarParcelas()` projeta as parcelas futuras a partir de `OF_TRANSACOES`, **sem armazenar nada novo**, e alimenta a linha do tempo.
 - **O Itaú carimba o número da parcela na descrição** (`SAMSUNG NO ITAU 06/21`). `semSufixoParcela()` remove antes de qualquer agrupamento — sem isso cada parcela vira uma compra distinta e a projeção multiplica em cascata. Também impedia o dicionário de aprender parcelada, porque a chave mudava todo mês.
 - A projeção ancora na parcela conhecida de **maior número** e projeta uma por mês a partir dela
 - **Dedup obrigatório:** alguns bancos lançam todas as parcelas de uma vez. Como as reais já estão na lista, a âncora é a última e nada é projetado por cima — senão contaria dobrado.
@@ -254,7 +271,7 @@ Projeta as parcelas futuras a partir de `OF_TRANSACOES`, **sem armazenar nada no
 
 ### Meses
 - **O mês que o app abre é o da fatura QUE AINDA SE VAI PAGAR** — âncora no **vencimento**, não no fechamento. Com o Itaú (fecha 3, vence 10): dia 16/08 já passou do vencimento de agosto, então setembro; dia 04/09 ainda não venceu setembro, então setembro; dia 11/09 já foi pago, então outubro. `mesAtualKey(ofCartoes)` usa `diaDoCartao(cartoes,"vencimento")`. Ancorar no fechamento responde outra pergunta ("onde cai uma compra feita hoje") e jogava o app em outubro no dia 4 de setembro, bem na semana entre fechar e pagar — que é quando se fecha as contas.
-- **Piso de histórico**: `MES_MINIMO` em `Config.gs` (hoje `2026-08`). Nada anterior é gravado ou preservado nas abas `OF_*`. Existe porque a janela de sync alcança 210 dias para trás — sem o piso, todo sync ressuscitaria o que `limparHistorico()` acabou de apagar. O piso **não corta o futuro**: parcelas de 2027 continuam entrando, e são elas que fazem a aba Parcelas projetar.
+- **Piso de histórico**: `MES_MINIMO` em `Config.gs` (hoje `2026-08`). Nada anterior é gravado ou preservado nas abas `OF_*`. Existe porque a janela de sync alcança 210 dias para trás — sem o piso, todo sync ressuscitaria o que `limparHistorico()` acabou de apagar. O piso **não corta o futuro**: parcelas de 2027 continuam entrando, e são elas que alimentam a tela Futuro.
 - A chave é **`ANO-MÊS`** (`"2026-08"`), não mais o nome do mês. O modelo antigo tinha 12 baldes fixos e JANEIRO/2027 sobrescreveria JANEIRO/2026.
 - `parseMesRef()` aceita os dois formatos, então dados legados continuam legíveis
 - Cada mês tem seu próprio conjunto isolado de: fatura, lançamentos manuais, contas, investimentos
@@ -721,7 +738,7 @@ o olho. Dentro de `src/components/ui` valem, que é código vendorizado.
 
 ### Duas colunas terminam na mesma altura
 
-Mês, Pagar, Plano e Futuro são duas colunas no desktop. Coluna que acaba 17px antes da outra parece
+Mês, Pagar e Plano são duas colunas no desktop (o Futuro virou seções em largura cheia). Coluna que acaba 17px antes da outra parece
 **erro**, não respiro, e foi o que o Caulin notou na validação. O padrão:
 
 - `DUAS_COLUNAS` no grid, **sem `items-start`**: as colunas esticam até a mais alta;
@@ -729,8 +746,7 @@ Mês, Pagar, Plano e Futuro são duas colunas no desktop. Coluna que acaba 17px 
 - no Pagar quem cresce é o painel da pessoa, com o rodapé ("Na mão" / "Parte dela") empurrado para
   baixo por um espaçador `flex-1`;
 - quando uma coluna tem o dobro da outra, esticar não resolve (vira cartão vazio): **redistribuir**.
-  Foi assim no Plano (Mês a mês foi para baixo da divisão) e no Futuro (contas fixas viraram cartão
-  próprio à direita).
+  Foi assim no Plano (Mês a mês foi para baixo da divisão).
 
 Conferir **medindo**, não no olho: no modo local, `getBoundingClientRect()` de cada cartão
 `rounded-[14px]` dá o `bottom` de cada coluna.
@@ -745,7 +761,9 @@ As sete tabelas do app têm de 420 a 680px de largura mínima — num aparelho d
 
 - **Lançamentos** vira uma lista de linhas compactas (descrição, `data · categoria · dono`, valor). Editar é tocar na linha: abre o `EditorLancamento` num `PainelResponsivo` (gaveta no celular, modal no desktop), com os campos daquela origem. Os filtros ficam atrás de um botão "Filtros · n".
 - **`CardForm`** + `CampoCard` — tudo à vista (dicionário, linhas da aba METAS). São telas de **digitação**: quem abre já vem para editar, e esconder campo custaria um toque por lançamento.
-- As telas Mês, Plano e Futuro não têm tabela: são cartões que empilham numa coluna.
+- As telas Mês e Plano não têm tabela: são cartões que empilham numa coluna.
+- **Futuro** tem uma grade de meses no desktop (`GradeTempo`, a mesma coluna na barra, na tabela, nas parcelas e nas
+  assinaturas: `colunasTempo`) e, no celular, uma linha por mês com a barra deitada (`ListaTempo`).
 
 Use `inpM`/`selM` dentro dos cartões: nas tabelas os campos têm largura fixa em px porque disputam a coluna; no cartão cada um tem a linha inteira, e o padding de 6px vira alvo pequeno demais.
 
@@ -788,7 +806,7 @@ tetos pelo uso e vai pontuando o que aparecer: isso vira lote pequeno de ajustes
 - Plano: comparar o investimento lançado à mão com o que de fato entrou nos cofrinhos (`OF_INVEST_MOV`), e sugerir o lançamento quando faltar
 - Meta por caixa no Cadastros › Plano: hoje o editor oferece só a chave `RESERVA`, mas `metaDaCaixa` já aceita qualquer nome de caixa
 - Cripto (fora do E1): o histórico de preço médio
-- Recorrentes: a mesma loja com dois textos (`SUPERMERCADOS BERGAMINSAO` e `SUPERMERCADO BERGAMINISAO`) vira dois recorrentes. Uma chave mais tolerante (sem plural, sem cidade colada) juntaria
+- Futuro: a mesma assinatura com dois textos no cartão vira duas. Uma chave mais tolerante (sem plural, sem cidade colada) juntaria
 - Plano no celular: com o rearranjo das colunas, as categorias vêm depois do mês a mês; antes vinham antes
 
 ## Como rodar localmente

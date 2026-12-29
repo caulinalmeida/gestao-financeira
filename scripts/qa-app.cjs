@@ -65,11 +65,11 @@ const alvos = [
   'function calcMetas(',
   // E2 (o mês contado)
   'function fmtBRL0(', 'function rotuloRateio(', 'function secoesDaPessoa(', 'function progressoDaPessoa(',
-  'function chaveRecorrente(', 'function recorrentesDoMes(', 'function recorrentesAtivos(', 'function compromissosFuturos(',
+  'function chaveRecorrente(', 'function parcelaNoTexto(', 'function cicloRestante(', 'function linhaDoTempo(',
   'function pendenciasDoMes(',
   'function baseCartaoDoMes(', 'function mesesDaSerie(', 'function pontoDoPlano(', 'function proximaRegra(',
   'function mesAnterior(', 'function vigenciasDe(', 'function gravarVigencia(',
-  'function encerradosDe(', 'function parcelasDaPessoa(',
+  'function encerradosDe(',
   'function unirLancamentos(', 'function ehRevisao(', 'function contaNoTotal(', 'function filtrarLancamentos(',
   // E1-H6 (caixas e reserva)
   'function rowToInvest(', 'function rowToInvestHist(', 'function rowToInvestMov(',
@@ -130,9 +130,11 @@ const linhas = [
   extrairLinha('const ATIVO_REFERENCIA='),
   extrairLinha('const pctBR='),
   extrairLinha('const ZONAS_P='),
+  extrairLinha('const TIPOS_TEMPO='),
+  extrairLinha('const CONSUMO='),
 ].filter(Boolean);
 ok('todas as funções alvo foram encontradas', faltou.length === 0, faltou.join(', '));
-ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 21);
+ok('constantes MESES/ANO_LEGADO/chaveAjuste/CASAL/DIVIDIDO/ehMesKey/GRUPOS/SENTIDO_GRUPO encontradas', linhas.length === 23);
 
 const ctx = {};
 vm.createContext(ctx);
@@ -739,7 +741,6 @@ console.log('\n=== 14c. COLS_* × ACESSORES_* ===');
 {
   const pares = [
     ['COLS_LANC', 'ACESSORES_LANC'],
-    ['COLS_PARC_MES', 'ACESSORES_PARC_MES'],
     ['COLS_METAS', 'ACESSORES_METAS'],
   ];
 
@@ -1361,9 +1362,9 @@ console.log('\n=== 23. Modo local: nunca grava, nunca vai para produção ===');
 }
 
 // ── 24. O mês contado (épico UX 360, F2) ─────────────────────────────────────
-// Fixtures inventadas e redondas. O que a tela Mês lê: progresso do checklist,
-// recorrentes, compromissos futuros e pendências.
-console.log('\n=== 24. O mês contado: progresso, recorrentes, futuro, pendências ===');
+// Fixtures inventadas e redondas. O que a tela Mês lê: progresso do checklist e
+// pendências. Recorrentes e futuro: seções 30 e 41.
+console.log('\n=== 24. O mês contado: progresso e pendências ===');
 {
   const ck = {
     invList: [{ descricao: 'Aporte', valor: 300, dono: 'Caulin' }],
@@ -1385,38 +1386,6 @@ console.log('\n=== 24. O mês contado: progresso, recorrentes, futuro, pendênci
   eq('Luanna vê só o dela', ctx.secoesDaPessoa(ck, 'Luanna', '2027-03').flatMap(x => x.itens.map(i => i.label)), ['Aluguel', 'Academia', 'Fixos']);
   eq('chave do grupo muda com o mês (não vaza para o mês seguinte)',
     ctx.secoesDaPessoa(ck, 'Caulin', '2027-04')[2].itens[0].chave !== secs[2].itens[0].chave, true);
-
-  const cartao = [
-    { nome: 'NETFLIX.COM', valor: 40, dono: 'Dividido', parcelas: 'RECORRENTE' },
-    { nome: 'NETFLIX.COM', valor: 40, dono: 'Dividido', parcelas: 'RECORRENTE' },
-    { nome: 'SEGURO AUTO', valor: 180, dono: 'Caulin', parcelas: 'RECORRENTE' },
-    { nome: 'PAGAMENTO', valor: 900, dono: 'Caulin', parcelas: 'RECORRENTE', natureza: 'PAGAMENTO' },
-    { nome: 'SPOTIFY', valor: 20, dono: 'Caulin', parcelas: 'RECORRENTE', ignorada: true },
-    { nome: 'SEM DONO', valor: 50, dono: '', parcelas: 'RECORRENTE' },
-    { nome: 'POSTO', valor: 200, dono: 'Caulin', parcelas: 'VARIÁVEL' },
-  ];
-  const contas = [
-    { transacao: 'Aluguel', valor: '2000', dono: 'Dividido', tipo: 'DESPESA FIXA' },
-    { transacao: 'Salário', valor: '8000', dono: 'Caulin', tipo: 'RENDA' },
-    { transacao: 'Presente', valor: '150', dono: 'Caulin', tipo: 'DESPESA' },
-  ];
-  const rec = ctx.recorrentesDoMes({ contas, cartao, dict: [], pessoa: 'Caulin' });
-  eq('recorrentes: RECORRENTE do cartão + DESPESA FIXA, na parte da pessoa, do maior para o menor',
-    rec.map(r => [r.origem, r.texto, r.valor]), [['CONTA', 'Aluguel', 1000], ['CARTAO', 'SEGURO AUTO', 180], ['CARTAO', 'NETFLIX.COM', 40]]);
-  eq('a mesma cobrança duas vezes vira uma linha somada', rec.find(r => r.texto === 'NETFLIX.COM').valorCheio, 80);
-
-  const porMes = [
-    { mesRef: '2027-03', itens: [{ valor: 100, dono: 'Caulin' }] },
-    { mesRef: '2027-04', itens: [{ valor: 100, dono: 'Caulin' }, { valor: 60, dono: 'Dividido' }, { valor: 10, dono: '' }] },
-    { mesRef: '2027-05', itens: [{ valor: 60, dono: 'Dividido' }] },
-  ];
-  const fut = ctx.compromissosFuturos({ recorrentes: rec, porMes, encerrados: {}, pessoa: 'Caulin', mesRef: '2027-03', meses: 3 });
-  eq('futuro começa no mês seguinte', fut.map(f => f.mesRef), ['2027-04', '2027-05', '2027-06']);
-  eq('recorrente repete, parcela acaba', fut.map(f => [f.rec, f.par]), [[1220, 130], [1220, 30], [1220, 0]]);
-  eq('parcela sem dono não é de ninguém', fut[0].qtdParcelas, 2);
-  const enc = ctx.compromissosFuturos({ recorrentes: rec, porMes, pessoa: 'Caulin', mesRef: '2027-03', meses: 3,
-    encerrados: { [ctx.chaveRecorrente('CARTAO', 'SEGURO AUTO')]: '2027-05' } });
-  eq('encerrado sai a partir do mês de encerramento', enc.map(f => f.rec), [1220, 1040, 1040]);
 
   const pend = ctx.pendenciasDoMes({
     revisar: 2, semDonoValor: 50, erroSync: '',
@@ -1525,7 +1494,7 @@ console.log('\n=== 26. Plano: base do cartão por mês, série e próxima regra 
 }
 
 // ── 27. Futuro: encerrar recorrente e parcelas da pessoa (UX 360, F6) ─────────
-console.log('\n=== 27. Futuro: recorrentes encerrados e parcelas ===');
+console.log('\n=== 27. Futuro: recorrentes encerrados ===');
 {
   const aj = {
     'REC:CARTAO|SEGURO': { tipo: 'REC', refId: 'CARTAO|SEGURO', mesRefOverride: '2027-02' },
@@ -1540,16 +1509,6 @@ console.log('\n=== 27. Futuro: recorrentes encerrados e parcelas ===');
   eq('REC desfeito não ocupa linha', ctx.ajusteVazio({ tipo: 'REC', refId: 'k', mesRefOverride: '' }), true);
   eq('REC encerrado ocupa linha', ctx.ajusteVazio({ tipo: 'REC', refId: 'k', mesRefOverride: '2027-02' }), false);
   eq('REC volta da planilha igual', ctx.rowToAjuste(ctx.ajusteToRow({ tipo: 'REC', refId: 'CARTAO|SEGURO', mesRefOverride: '2027-02' })).mesRefOverride, '2027-02');
-
-  const compras = [
-    { chave: 'a', nome: 'TV', dono: 'Dividido', valorParcela: 200, restantes: 3, proximaNum: 8, parcelaTotal: 10, falta: 600 },
-    { chave: 'b', nome: 'Bolsa', dono: 'Luanna', valorParcela: 90, restantes: 2, proximaNum: 1, parcelaTotal: 2, falta: 180 },
-    { chave: 'c', nome: 'Loja', dono: '', valorParcela: 50, restantes: 1, proximaNum: 3, parcelaTotal: 3, falta: 50 },
-  ];
-  const pp = ctx.parcelasDaPessoa(compras, 'Caulin');
-  eq('compra só de outra pessoa sai; sem dono fica', pp.map(c => c.chave), ['a', 'c']);
-  eq('parte, falta da parte e pagas', [pp[0].parte, pp[0].faltaParte, pp[0].pagas], [100, 300, 7]);
-  eq('sem dono vem marcada', [pp[1].semDono, pp[1].parte], [true, 0]);
 }
 
 // ── 28. Cadastros: o plano como vigências (UX 360, F7) ───────────────────────
@@ -1665,18 +1624,20 @@ console.log('\n=== 30. Recorrentes ativos e "a receber" ===');
     { mesRef: '2026-12', linhas: [R('STREAMING', 40), R('SEGURO AUTO', 310), R('MUSICA', 20)] },
   ];
   const contas = [{ transacao: 'Condomínio', valor: '800', dono: 'Dividido', tipo: 'DESPESA FIXA' }];
-  const at = ctx.recorrentesAtivos({ mesRef: '2027-01', cartaoPorMes, contas, dict: [], pessoa: 'Caulin' });
+  const lt = ctx.linhaDoTempo({ hojeISO: '2026-12-29', agora: '2027-01', antes: 4, depois: 2, pessoa: 'Caulin', transacoes: [], ajustes: {},
+    dict: [], cartoes: [], metas: [], pago: {}, encerrados: {},
+    dadosDe: m => ({ contas: m === '2027-01' ? contas : [], investimentos: [], fatura: [],
+      manual: (cartaoPorMes.find(x => x.mesRef === m) || { linhas: [] }).linhas }) });
+  const at = lt.repete;
   const por = Object.fromEntries(at.map(r => [r.texto, r]));
   eq('mês aberto, mês anterior ou duas vezes na janela; variável e avulso não',
     at.map(r => r.texto).sort(), ['ACADEMIA', 'Condomínio', 'MUSICA', 'SEGURO AUTO', 'SEGURO VIDA', 'STREAMING']);
-  eq('quantas vezes foi cobrado', [por.STREAMING.vezes, por['SEGURO VIDA'].vezes], [3, 2]);
   eq('valor da cobrança mais recente (reajuste)', [por.STREAMING.valor, por['SEGURO AUTO'].valor], [45, 310]);
-  eq('último mês de cada um', [por.STREAMING.ultimoMes, por['SEGURO AUTO'].ultimoMes, por.MUSICA.ultimoMes], ['2027-01', '2026-12', '2026-12']);
-  eq('noMes só para o que caiu no mês aberto', [por.STREAMING.noMes, por['SEGURO AUTO'].noMes, por['Condomínio'].noMes], [true, false, true]);
+  eq('último mês de cada um', [por.STREAMING.quando.slice(0, 7), por['SEGURO AUTO'].quando.slice(0, 7), por.MUSICA.quando.slice(0, 7)], ['2027-01', '2026-12', '2026-12']);
+  eq('já caiu no mês aberto, ou ainda é estimativa', [por.STREAMING.cel['2027-01'].estado, por['SEGURO AUTO'].cel['2027-01'].estado], ['real', 'est']);
   eq('na parte da pessoa', [por.ACADEMIA.valor, por['Condomínio'].valor], [50, 400]);
   eq('do maior para o menor', at.map(r => r.valor), [...at.map(r => r.valor)].sort((a, b) => b - a));
   ok('cobrado uma vez só, dois meses atrás, não é recorrente ativo', !por['POSTO AVULSO']);
-  eq('sem meses: só as contas', ctx.recorrentesAtivos({ mesRef: '2027-01', cartaoPorMes: [], contas, dict: [], pessoa: 'Caulin' }).length, 1);
 
   const k1 = ctx.chaveReceber('2027-01', 'Rafael', 123.4);
   eq('chave do recebido: mês, nome e total', k1, 'RECEBER|2027-01|RAFAEL|123.40');
@@ -2205,6 +2166,99 @@ console.log('\n=== 40. Autorização do Apps Script vencida ===');
   eq('vazio continua vazio (o app usa como booleano)', ctx.explicarErroSync(undefined), '');
   ok('os quatro lugares que mostram erro do sync passam pela tradução',
     /const erroSync=explicarErroSync\(/.test(src) && (src.match(/explicarErroSync\(st\.(cripto|mercado)_erro\)/g) || []).length === 3);
+}
+
+// ── 41. A linha do tempo (tela Futuro) ──────────────────────────────────────
+console.log('\n=== 41. Linha do tempo: já caiu, certo e estimativa ===');
+{
+  eq('parcela no texto: com parênteses', ctx.parcelaNoTexto('Console (14/21)'), { base: 'Console', num: 14, total: 21 });
+  eq('parcela no texto: sem parênteses', ctx.parcelaNoTexto('Caixa 09/10'), { base: 'Caixa', num: 9, total: 10 });
+  eq('número maior que o total não é parcela', ctx.parcelaNoTexto('Compra 25/12'), null);
+  eq('sem sufixo não é parcela', ctx.parcelaNoTexto('Aluguel'), null);
+  eq('ciclo: antes de abrir, 1', ctx.cicloRestante('2027-03', 3, '2027-01-20'), 1);
+  eq('ciclo: no dia do fechamento já fechou', ctx.cicloRestante('2027-01', 3, '2027-01-03'), 0);
+  ok('ciclo: no meio, a fração dos dias que faltam', Math.abs(ctx.cicloRestante('2027-01', 3, '2026-12-29') - 5 / 31) < 1e-9);
+
+  const cart = [{ accountId: 'c1', nome: 'Black', ultimos: '1', fechamento: '3', vencimento: '10' }];
+  const dic = [{ key: 'SPOTIFY', dono: 'Dividido', parcelas: 'RECORRENTE', obs: '' },
+    { key: 'SUPERMERCADO', dono: 'Dividido', parcelas: 'RECORRENTE', obs: '' }, { key: 'LOJA', dono: 'Caulin', parcelas: 'VARIÁVEL', obs: '' },
+    { key: 'TV', dono: 'Dividido', parcelas: '', obs: '' }];
+  let n = 0;
+  const T = (mesRef, nome, valor, data, status, o) => ({ id: 't' + (++n), accountId: 'c1', mesRef, nome, valor, data, status: status || 'POSTED',
+    natureza: 'COMPRA', parcelaNum: 0, parcelaTotal: 0, valorTotal: 0, dataCompra: '', fingerprint: 'f' + n, ...o });
+  const tv = (mesRef, num, data, st) => T(mesRef, 'TV', 200, data, st, { parcelaNum: num, parcelaTotal: 5, dataCompra: '2026-11-01' });
+  const transacoes = [];
+  ['2026-10', '2026-11', '2026-12'].forEach(m => {
+    transacoes.push(T(m, 'SPOTIFY', 40, m + '-01'), T(m, 'SUPERMERCADO X', 600, m + '-01'), T(m, 'LOJA', 100, m + '-02'));
+  });
+  transacoes.push(tv('2026-12', 1, '2026-12-01'), tv('2027-01', 2, '2027-01-11', 'PENDING'),
+    T('2027-01', 'LOJA', 80, '2026-12-20', 'PENDING'), T('2027-01', 'DESCONHECIDA', 70, '2026-12-21', 'PENDING'),
+    T('2027-01', 'PAGAMENTO', -900, '2026-12-10', 'PENDING', { natureza: 'PAGAMENTO' }));
+  const aluguel = { transacao: 'Aluguel', valor: '1000', dono: 'Dividido', tipo: 'DESPESA FIXA', parcelas: 'RECORRENTE' };
+  const agua = { transacao: 'Agua', valor: '100', dono: 'Dividido', tipo: 'DESPESA FIXA', parcelas: 'RECORRENTE' };
+  const sal = { transacao: 'Salário', valor: '5000', dono: 'Caulin', tipo: 'RENDA', parcelas: '' };
+  const D = { '2026-12': { contas: [aluguel, sal] },
+    '2027-01': { contas: [aluguel, agua, sal], manual: [{ nome: 'Console (3/5)', valor: 150, dono: 'Caulin', parcelas: 'PARCELADO', cartao: 'Outro', data: '15/08' }] } };
+  const base = { hojeISO: '2026-12-29', agora: '2027-01', antes: 3, depois: 4, pessoa: 'Caulin', transacoes, ajustes: {}, dict: dic,
+    cartoes: cart, metas: [{ tipo: 'APORTE', chave: 'MENSAL', valor: 500, mesInicio: '2027-01', mesFim: '' }], encerrados: {},
+    dadosDe: m => ({ contas: [], investimentos: [], manual: [], fatura: [], ...(D[m] || {}) }),
+    pago: { '2027-01': { [ctx.chavePago('2027-01', 'CONTA', aluguel)]: true } } };
+  const lt = ctx.linhaDoTempo(base);
+  const mes = (l, k) => l.meses.find(m => m.mesRef === k);
+  const item = (m, t) => m.itens.filter(i => i.texto.startsWith(t)).map(i => [i.tipo, i.estado, i.valor]);
+  eq('meses: antes, agora e depois', lt.meses.map(m => m.fase[0]).join(''), 'aaaadddd');
+  eq('fases', [lt.meses[0].mesRef, mes(lt, '2027-01').fase, lt.meses[7].mesRef], ['2026-10', 'agora', '2027-05']);
+
+  const dez = mes(lt, '2026-12');
+  const cm = ctx.calcMetas({ contas: D['2026-12'].contas, invest: [], dict: dic, metas: [], mesRef: '2026-12', pessoa: 'Caulin',
+    cartao: ctx.baseCartaoDoMes({ transacoes, ajustes: {}, dict: dic, cartoes: cart, mesRef: '2026-12', manual: [], fatura: [] }).linhas });
+  eq('mês passado: o mesmo total da tela Mês', [dez.total, dez.sobra], [cm.total, cm.sobra]);
+  eq('mês passado é todo real', [dez.certo, dez.est], [0, 0]);
+
+  const jan = mes(lt, '2027-01');
+  eq('compra feita: já caiu', item(jan, 'LOJA'), [['DIA', 'real', 80]]);
+  eq('parcela com data futura: certo', item(jan, 'TV'), [['PARC', 'certo', 100]]);
+  eq('conta marcada como paga: já caiu', item(jan, 'Aluguel'), [['CONTA', 'real', 500]]);
+  eq('conta lançada e não paga: certo', item(jan, 'Agua'), [['CONTA', 'certo', 50]]);
+  eq('assinatura ainda não cobrada: estimativa', item(jan, 'SPOTIFY'), [['ASSIN', 'est', 20]]);
+  eq('aporte do plano não lançado: estimativa', item(jan, 'Aporte'), [['INV', 'est', 500]]);
+  eq('sem dono fica fora e é avisado', [jan.semDono.n, jan.semDono.valor], [1, 70]);
+  eq('pagamento da fatura não entra', item(jan, 'PAGAMENTO'), []);
+  eq('mercado é dia a dia, mesmo RECORRENTE no dicionário', item(dez, 'SUPERMERCADO'), [['DIA', 'real', 300]]);
+  eq('média do dia a dia: 3 meses fechados, na sua parte', lt.mediaDia, 400);
+  ok('no mês aberto, só a fração do ciclo que falta', Math.abs(jan.tipos.DIA.est - 400 * 5 / 31) < 1e-6);
+  ok('a soma das certezas é o total', lt.meses.every(m => Math.abs(m.real + m.certo + m.est - m.total) < 1e-6));
+
+  const fev = mes(lt, '2027-02');
+  eq('mês sem contas repete as fixas', [item(fev, 'Aluguel'), item(fev, 'Agua')], [[['CONTA', 'est', 500]], [['CONTA', 'est', 50]]]);
+  eq('renda sem lançamento repete a última, marcada', [fev.renda, fev.rendaEst], [5000, true]);
+  eq('parcela do banco projetada até o fim', lt.meses.map(m => m.tipos.PARC.total), [0, 0, 100, 250, 250, 250, 100, 0]);
+  const con = lt.parcelas.find(c => c.nome === 'Console');
+  eq('parcela digitada à mão também é projetada', [con.restantes, con.mesFinal, con.falta], [3, '2027-03', 450]);
+  eq('parcelas na ordem em que terminam', lt.parcelas.map(c => c.nome), ['Console', 'TV']);
+  eq('parcela passada aparece como já caiu', lt.parcelas[1].cel['2026-12'], { num: 1, valor: 100, estado: 'real' });
+
+  const kSpot = ctx.chaveRecorrente('CARTAO', 'SPOTIFY'), kAlu = ctx.chaveRecorrente('CONTA', 'Aluguel');
+  const enc = ctx.linhaDoTempo({ ...base, encerrados: { [kSpot]: '2027-02', [kAlu]: '2027-03' } });
+  eq('encerrada: fica até o mês e some depois', [item(mes(enc, '2027-01'), 'SPOTIFY').length, item(mes(enc, '2027-02'), 'SPOTIFY').length], [1, 0]);
+  eq('conta fixa encerrada também', [item(mes(enc, '2027-02'), 'Aluguel').length, item(mes(enc, '2027-03'), 'Aluguel').length], [1, 0]);
+  eq('encerrada continua na lista, para desfazer', enc.repete.filter(r => r.fim).map(r => r.texto).sort(), ['Aluguel', 'SPOTIFY']);
+
+  const variavel = { 'TX:x': { tipo: 'TX', refId: 'x', dono: 'Dividido', classificacao: 'VARIÁVEL', obs: '', ignorada: false } };
+  const jaVeio = ctx.linhaDoTempo({ ...base, ajustes: variavel,
+    transacoes: [...transacoes, T('2027-01', 'SPOTIFY', 44, '2026-12-28', 'PENDING', { id: 'x' })] });
+  eq('assinatura já cobrada não é estimada de novo, nem classificada como VARIÁVEL', item(mes(jaVeio, '2027-01'), 'SPOTIFY'), [['ASSIN', 'real', 22]]);
+  eq('e o valor dela passa a ser o previsto (reajuste)', item(mes(jaVeio, '2027-02'), 'SPOTIFY'), [['ASSIN', 'est', 22]]);
+
+  const fechou = mes(ctx.linhaDoTempo({ ...base, hojeISO: '2027-01-05' }), '2027-01');
+  eq('fatura fechada: nada mais a estimar no cartão', [fechou.tipos.DIA.est, fechou.tipos.ASSIN.est], [0, 0]);
+
+  const c6 = { transacao: 'Envelope C6', valor: '700', dono: 'Caulin', tipo: 'DESPESA FIXA', parcelas: '' };
+  const D2 = { ...D, '2027-01': { contas: [aluguel, c6, sal] }, '2026-11': { manual: [{ nome: 'Cartao C6', valor: 300, dono: 'Caulin', parcelas: 'VARIÁVEL', cartao: 'C6', data: '01/11' }] } };
+  const env = ctx.linhaDoTempo({ ...base, dadosDe: m => ({ contas: [], investimentos: [], manual: [], fatura: [], ...(D2[m] || {}) }) });
+  eq('envelope: o gasto que virou conta fixa sai da média, não do passado', [env.mediaDia, mes(env, '2026-11').tipos.DIA.total], [400, 700]);
+
+  ok('a tela não se ancora no mês do seletor', /<TelaFuturo linha=\{linhaTempo\}/.test(src) && /agora:mesAtualKey\(ofCartoes\),antes:/.test(src));
 }
 
 console.log('\n' + '='.repeat(52));

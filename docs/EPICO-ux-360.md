@@ -166,6 +166,18 @@ O Caulin usou o app publicado e pediu dez ajustes. Os dez entraram juntos:
 | 11 | "Alguns blocos desalinhados" | Era real: em Mês, Pagar, Plano e Futuro as duas colunas terminavam em alturas diferentes (17px no Mês, centenas de px no Plano e no Futuro). As colunas agora esticam juntas; Plano e Futuro foram reequilibrados (regra no `CLAUDE.md`, "Duas colunas") |
 | 12 | Login pedia um monte de confirmações | O Entrar forçava `prompt:"consent"`. Agora o Google só pergunta na primeira autorização (problema 25 do `CLAUDE.md`) |
 
+### O Futuro refeito (29/12)
+O Caulin não conseguia dizer, olhando a tela, o que já tinha caído na fatura, o que ainda ia cair e o que era só
+previsão. A tela virou **uma linha do tempo única** (antes, agora, depois), com a mesma separação em todas as
+seções: já caiu, certo, estimativa.
+1. **Linha do tempo:** a barra de cada mês pela certeza, a renda por cima e a tabela por tipo na mesma coluna.
+2. **O mês clicado:** o que o compõe, em três blocos (já caiu / certo, ainda vai cair / estimativa).
+3. **Parcelas em curso:** cada compra na linha dos meses, com o número da parcela.
+4. **O que se repete:** assinaturas e contas fixas, com o que já foi cobrado e o Encerrar.
+
+As regras estão no `CLAUDE.md` ("A linha do tempo"). A parcela digitada à mão em Contas, que a versão anterior não
+projetava, passou a entrar.
+
 ### Achado durante as fatias: parcelas no mês errado
 Validando o Futuro contra os dados reais, duas falhas de dado que não eram de tela:
 - **A compra parcelada se partia em duas na projeção.** Agora a chave usa a data da compra. Corrigido
@@ -189,3 +201,4 @@ Validando o Futuro contra os dados reais, duas falhas de dado que não eram de t
 | 19/12/2026 | Duas colunas sempre terminam na mesma altura, medido antes de publicar | Diferença pequena entre colunas parece erro, não respiro. Desalinhamento se mede (`getBoundingClientRect` dos cartões no modo local), não se estima no print |
 | 19/12/2026 | Recorrente ativo = mês aberto ou anterior, ou duas vezes nos últimos quatro meses | O Caulin deixou a escolha comigo entre "usar dezembro como base" e "um cadastro de assinaturas". Um cadastro seria mais uma coisa para manter à mão, e o dicionário já diz o que é RECORRENTE. Um mês fixo como base envelhece. A janela móvel se mantém sozinha. A regra das duas vezes nasceu dos dados: com três meses sem ela, um posto de novembro e um lançamento manual único entravam como assinatura e o comprometido dos meses seguintes inflava |
 | 18/12/2026 | O "Encerrar" de um recorrente é gravado no `OF_AJUSTES`, com tipo `REC` | Recorrente = fixo no cartão ou conta fixa. Encerrar precisa durar entre syncs; é decisão do usuário (como o dono de uma transação), a aba já é do app, e nada de coluna nova. Decidido na F6 |
+| 29/12/2026 | Futuro ancorado em hoje, com três níveis de certeza, e o dia a dia estimado pela média | A tela anterior partia do mês do seletor e somava só recorrentes e parcelas: o mês seguinte parecia barato porque mercado e combustível não estavam lá. A média dos três últimos meses fechados completa a conta, e fica sempre marcada como estimativa. Substitui a decisão de 19/12 sobre recorrentes na parte de consumo: mercado e posto marcados como RECORRENTE agora são dia a dia |

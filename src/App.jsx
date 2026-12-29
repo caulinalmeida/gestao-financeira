@@ -827,105 +827,6 @@ function chaveRecorrente(origem,texto){
 }
 
 /**
- * O que se paga todo mês sem pensar, na parte da pessoa: no cartão, o que está
- * classificado como RECORRENTE (assinatura, seguro); nas contas, a DESPESA FIXA.
- *
- * É a base que a tela Futuro repete nos meses seguintes. A mesma coisa cobrada
- * duas vezes no mês vira uma linha só, somada — senão a assinatura apareceria
- * duplicada na lista.
- */
-function recorrentesDoMes(entrada){
-  const{contas,cartao,dict,pessoa}=entrada;
-  const porChave={};
-  const add=(origem,r,texto,valorCheio)=>{
-    const v=valorDe(valorCheio,r.dono,pessoa);
-    if(!v) return;
-    const k=chaveRecorrente(origem,texto);
-    if(!porChave[k]){
-      const c=categoriaDe(texto,dict,r.obs);
-      porChave[k]={chave:k,origem,texto:String(texto||""),valor:0,valorCheio:0,dono:r.dono,
-        categoria:c.categoria,grupo:CATEGORIAS[c.categoria]||""};
-    }
-    porChave[k].valor+=v;
-    porChave[k].valorCheio+=valorCheio;
-  };
-  (cartao||[]).forEach(r=>{
-    if(r.ignorada||r.natureza==="PAGAMENTO"||!r.dono||r.parcelas!=="RECORRENTE") return;
-    add("CARTAO",r,r.nome,typeof r.valor==="number"?r.valor:parseBRL(r.valor));
-  });
-  (contas||[]).forEach(r=>{
-    if(r.tipo!=="DESPESA FIXA") return;
-    add("CONTA",r,r.transacao,parseBRL(r.valor));
-  });
-  return Object.values(porChave).sort((a,b)=>b.valor-a.valor);
-}
-
-/**
- * Os recorrentes ATIVOS: o que foi cobrado como recorrente em qualquer uma das
- * faturas recentes, não só na do mês aberto.
- *
- * Olhar só a fatura do mês deixava a lista vazia justamente no mês que se
- * planeja: em janeiro, com a fatura ainda aberta, só duas assinaturas tinham
- * caído, e o seguro do carro (cobrado perto do fechamento) alternava de fatura.
- *
- *   cartaoPorMes — [{mesRef, linhas}]: a base de cartão de cada mês (a mesma
- *                  do checklist), em qualquer ordem. O App passa o mês aberto
- *                  e os três anteriores.
- *   contas       — as contas do mês aberto: conta fixa é lançada à mão, e a do
- *                  mês é a que vale
- *
- * Ativo é o que foi cobrado no mês aberto ou no anterior (a última fatura
- * fechada), ou em pelo menos DOIS meses da janela: cobrança que pula uma
- * fatura por cair perto do fechamento continua, e um gasto avulso classificado
- * como recorrente (um posto num mês só) não vira assinatura para sempre.
- *
- * Cada recorrente traz o valor da cobrança MAIS RECENTE (assinatura reajusta),
- * `ultimoMes` e `vezes`. Cancelou? Encerrar continua sendo o caminho; sem isso,
- * ele sai sozinho quando a janela deixa de vê-lo. Anual não entra: quatro meses
- * não bastam para ver, e ela é rara demais para projetar todo mês.
- */
-function recorrentesAtivos(entrada){
-  const{mesRef,cartaoPorMes,contas,dict,pessoa}=entrada;
-  const porChave={};
-  const anterior=mesAnterior(mesRef);
-  [...(cartaoPorMes||[])].sort((a,b)=>a.mesRef<b.mesRef?-1:a.mesRef>b.mesRef?1:0).forEach(m=>{
-    recorrentesDoMes({cartao:m.linhas,dict,pessoa}).forEach(r=>{
-      const vezes=(porChave[r.chave]?porChave[r.chave].vezes:0)+1;
-      porChave[r.chave]={...r,ultimoMes:m.mesRef,noMes:m.mesRef===mesRef,vezes};
-    });
-  });
-  const ativos=Object.values(porChave).filter(r=>r.noMes||r.ultimoMes===anterior||r.vezes>=2);
-  const doMes=recorrentesDoMes({contas,dict,pessoa}).map(r=>({...r,ultimoMes:mesRef,noMes:true,vezes:1}));
-  return[...ativos,...doMes].sort((a,b)=>b.valor-a.valor);
-}
-
-/**
- * Quanto dos próximos meses já está comprometido, na parte da pessoa:
- * recorrentes (que se repetem até serem encerrados) + parcelas (que acabam).
- *
- *   porMes      — o `porMes` de projetarParcelas, com o mês-base incluído
- *   encerrados  — {chave: "AAAA-MM"}: a partir desse mês o recorrente para de
- *                 ser projetado (o usuário cancelou)
- *
- * Começa no mês SEGUINTE ao mês-base: o mês-base já é o mês corrente.
- */
-function compromissosFuturos(entrada){
-  const{recorrentes,porMes,encerrados,pessoa,mesRef,meses}=entrada;
-  const out=[];
-  let m=mesRef;
-  for(let k=1;k<=meses;k++){
-    m=mesProximo(m);
-    const vale=recorrentes.filter(r=>!(encerrados&&encerrados[r.chave]&&m>=encerrados[r.chave]));
-    const doMes=(porMes||[]).find(p=>p.mesRef===m);
-    const parcelas=doMes?doMes.itens.filter(x=>valorDe(x.valor,x.dono,pessoa)>0):[];
-    const rec=vale.reduce((a,r)=>a+r.valor,0);
-    const par=parcelas.reduce((a,x)=>a+valorDe(x.valor,x.dono,pessoa),0);
-    out.push({mesRef:m,rec,par,total:rec+par,qtdParcelas:parcelas.length,qtdRecorrentes:vale.length});
-  }
-  return out;
-}
-
-/**
  * Os recorrentes que o usuário encerrou: {chave: "AAAA-MM"}, o primeiro mês
  * em que deixam de ser projetados.
  *
@@ -943,17 +844,251 @@ function encerradosDe(ajustes){
   return out;
 }
 
+// ── A linha do tempo (tela Futuro) ────────────────────────────────────────────
+// O que compõe um mês, na ordem em que a tela mostra. "Dia a dia" é o que muda
+// todo mês: mercado, combustível, compra avulsa.
+const TIPOS_TEMPO=[{id:"CONTA",l:"Contas"},{id:"ASSIN",l:"Assinaturas"},{id:"PARC",l:"Parcelas"},{id:"DIA",l:"Dia a dia"},{id:"INV",l:"Investimento"}];
+// Categoria de consumo nunca é assinatura, mesmo classificada como RECORRENTE no
+// dicionário: o mercado se repete, mas o valor e o número de idas mudam. Ela é
+// prevista pela média, junto com o resto do dia a dia.
+const CONSUMO=["Mercado","Combustível","Transporte","Comer fora"];
+
+/** "Playstation 5 (14/21)" → {base:"Playstation 5",num:14,total:21}; sem sufixo, null. */
+function parcelaNoTexto(texto){
+  const m=String(texto||"").match(/^(.*?)[\s(]*(\d{1,2})\s*\/\s*(\d{1,2})\)?\s*$/);
+  if(!m) return null;
+  const num=parseInt(m[2],10),total=parseInt(m[3],10);
+  if(!(total>1)||!(num>=1)||num>total) return null;
+  return{base:m[1].trim(),num,total};
+}
+
 /**
- * As compras parceladas em curso, na parte da pessoa: quanto por mês, quanto
- * falta e quando termina. Compra só de outra pessoa sai; compra sem dono fica,
- * marcada, porque ninguém decidiu ainda de quem ela é.
+ * Quanto do ciclo da fatura de `mesRef` ainda está por vir: 1 antes de abrir, 0
+ * depois de fechar. É a fração da média do dia a dia que ainda deve cair.
  */
-function parcelasDaPessoa(compras,pessoa){
-  return(compras||[]).map(c=>{
-    const parte=valorDe(c.valorParcela,c.dono,pessoa);
-    return{...c,parte,faltaParte:parte*c.restantes,semDono:!c.dono,
-      pagas:c.proximaNum-1};
-  }).filter(c=>c.parte>0||c.semDono);
+function cicloRestante(mesRef,diaFech,hojeISO){
+  if(!(diaFech>=1&&diaFech<=31)) return hojeISO.slice(0,7)>=mesRef?0:1;
+  const ms=k=>{const{ano,mesIdx}=mesPartes(k);
+    return Date.UTC(ano,mesIdx,Math.min(diaFech,new Date(Date.UTC(ano,mesIdx+1,0)).getUTCDate()));};
+  const ini=ms(mesAnterior(mesRef)),fim=ms(mesRef),hj=Date.parse(hojeISO+"T00:00:00Z");
+  return Math.max(0,Math.min(1,(fim-hj)/(fim-ini)));
+}
+
+/**
+ * Os meses de antes, o de agora e os de depois, na parte da pessoa, com cada
+ * linha marcada pelo quanto se pode confiar nela:
+ *
+ *   real   já caiu: está na fatura, ou a conta já foi marcada como paga
+ *   certo  ainda não caiu, mas o valor existe: parcela contratada ou conta já
+ *          lançada no mês
+ *   est    estimativa: assinatura e conta fixa que se repetem, a média do dia a
+ *          dia e o aporte planejado
+ *
+ * "Agora" é o mês da fatura que ainda se vai pagar (mesAtualKey), NÃO o mês do
+ * seletor: a pergunta da tela é sobre hoje. O total de um mês passado é o mesmo
+ * do calcMetas, linha por linha, então a tela Mês e esta nunca discordam.
+ *
+ * entrada: {hojeISO,agora,antes,depois,pessoa,dadosDe(m),transacoes,ajustes,
+ *           dict,cartoes,metas,encerrados,pago}
+ */
+function linhaDoTempo(entrada){
+  const{hojeISO,agora,antes,depois,pessoa,dadosDe,transacoes,ajustes,dict,cartoes,metas}=entrada;
+  const encerrados=entrada.encerrados||{},pago=entrada.pago||{};
+  const num=v=>typeof v==="number"?v:parseBRL(v);
+  const diaFech=diaDoCartao(cartoes,"fechamento");
+  const chaves=[agora];
+  for(let i=0;i<antes;i++) chaves.unshift(mesAnterior(chaves[0]));
+  for(let i=0;i<depois;i++) chaves.push(mesProximo(chaves[chaves.length-1]));
+
+  // 1. As linhas que existem em cada mês (lançadas ou vindas do banco).
+  const cru={};
+  chaves.forEach(m=>{
+    const d=dadosDe(m);
+    const bc=baseCartaoDoMes({transacoes,ajustes,dict,cartoes,mesRef:m,manual:d.manual,fatura:d.fatura});
+    cru[m]={contas:d.contas||[],invest:d.investimentos||[],
+      cartao:bc.linhas.filter(r=>!r.ignorada&&r.natureza!=="PAGAMENTO")};
+  });
+  const ehParcela=r=>r.parcelaTotal>1||r.parcelas==="PARCELADO";
+
+  // 2. Quem é assinatura: recorrente do cartão que não é consumo e que, na
+  //    maioria dos meses em que aparece, é UMA cobrança só.
+  const vistos={};
+  chaves.filter(m=>m<=agora).forEach(m=>cru[m].cartao.forEach(r=>{
+    if(!r.dono||ehParcela(r)||r.parcelas!=="RECORRENTE"||num(r.valor)<=0||!valorDe(num(r.valor),r.dono,pessoa)) return;
+    const k=chaveRecorrente("CARTAO",r.nome);
+    if(!vistos[k]) vistos[k]={chave:k,origem:"CARTAO",texto:r.nome,meses:{},
+      categoria:categoriaDe(r.nome,dict,r.obs).categoria};
+    const v=vistos[k];
+    v.meses[m]=(v.meses[m]||0)+1;
+    // O valor que vale é o da cobrança mais recente: assinatura reajusta.
+    if(!v.ref||m>v.ref.m||(m===v.ref.m&&chaveData(r.data)>=v.ref.d))
+      v.ref={m,d:chaveData(r.data),valor:valorDe(num(r.valor),r.dono,pessoa),dono:r.dono};
+  }));
+  const recentes=chaves.filter(m=>m<=agora).slice(-4);
+  const assin={};
+  Object.values(vistos).forEach(v=>{
+    if(CONSUMO.includes(v.categoria)) return;
+    const ms=Object.keys(v.meses);
+    if(ms.filter(m=>v.meses[m]===1).length*2<=ms.length) return;
+    const naJanela=ms.filter(m=>recentes.includes(m));
+    // Uma vez só, e não foi agora há pouco: gasto avulso, não assinatura.
+    if(ms.length<2&&v.ref.m<mesAnterior(agora)) return;
+    assin[v.chave]={chave:v.chave,origem:"CARTAO",texto:v.texto,categoria:v.categoria,dono:v.ref.dono,
+      valor:v.ref.valor,quando:v.ref.m+v.ref.d,cel:{},
+      // Ativa: cobrada agora, no mês anterior, ou em
+      // dois dos últimos quatro meses.
+      ativa:v.ref.m>=mesAnterior(agora)||naJanela.length>=2};
+  });
+
+  const itens={},semDono={};
+  chaves.forEach(m=>{itens[m]=[];semDono[m]={n:0,valor:0};});
+  const add=(m,tipo,estado,texto,valor,extra)=>{
+    if(valor) itens[m].push({tipo,estado,texto:String(texto||"(sem descrição)"),valor,...extra});
+  };
+
+  // 3. O que já existe.
+  const digitadas={};   // parcelas lançadas à mão, por compra
+  const anota=(m,origem,texto,r,cartao,estado)=>{
+    const p=parcelaNoTexto(texto);
+    if(!p) return;
+    const k=`MANUAL|${origem}|${normalize(p.base)}|${p.total}`;
+    if(!digitadas[k]) digitadas[k]={chave:k,nome:p.base,cartao,total:p.total,parc:[]};
+    digitadas[k].parc.push({num:p.num,mesRef:m,valor:num(r.valor),dono:r.dono,estado});
+  };
+  chaves.forEach(m=>{
+    const pg=pago[m]||{};
+    const lancado=(secao,r)=>m<agora||pg[chavePago(m,secao,r)]?"real":"certo";
+    cru[m].contas.forEach(r=>{
+      if(r.tipo==="RENDA") return;
+      const estado=lancado("CONTA",r),parc=r.parcelas==="PARCELADO";
+      if(parc) anota(m,"CONTA",r.transacao,r,"Conta",estado);
+      add(m,r.tipo==="INVESTIMENTO"?"INV":parc?"PARC":"CONTA",estado,r.transacao,
+        valorDe(num(r.valor),r.dono,pessoa),{nota:estado==="real"?"":"a pagar"});
+    });
+    cru[m].invest.forEach(r=>add(m,"INV",lancado("INV",r),r.descricao,valorDe(num(r.valor),r.dono,pessoa),{}));
+    cru[m].cartao.forEach(r=>{
+      const v=num(r.valor);
+      if(!r.dono){ semDono[m].n++; semDono[m].valor+=v; return; }
+      const doBanco=r.origem==="OPEN_FINANCE";
+      const estado=m<agora||(doBanco?r.status==="POSTED"||(r.data&&r.data<=hojeISO):m===agora)?"real":"certo";
+      const k=chaveRecorrente("CARTAO",r.nome);
+      const parc=ehParcela(r);
+      const tipo=parc?"PARC":assin[k]?"ASSIN":"DIA";
+      if(parc&&!doBanco) anota(m,r.cartao||"Cartão",r.nome,r,r.cartao||"Cartão",estado);
+      const parte=valorDe(v,r.dono,pessoa);
+      if(tipo==="ASSIN"&&parte){
+        const c=assin[k].cel[m]||{valor:0,estado};
+        assin[k].cel[m]={valor:c.valor+parte,estado};
+        // Esta cobrança pode ser mais nova que a de referência: a do passo 2 só
+        // olha as classificadas como RECORRENTE.
+        const quando=m+chaveData(r.data);
+        if(m<=agora&&v>0&&quando>=assin[k].quando){ assin[k].quando=quando; assin[k].valor=parte; }
+      }
+      const dig=parc&&!doBanco?parcelaNoTexto(r.nome):null;
+      add(m,tipo,estado,dig?dig.base:r.nome,parte,{data:r.data,
+        nota:dig?`${String(dig.num).padStart(2,"0")}/${String(dig.total).padStart(2,"0")}`:r.parcela||r.cartao||"",
+        categoria:tipo==="DIA"?categoriaDe(r.nome,dict,r.obs).categoria:""});
+    });
+  });
+
+  // 4. Parcelas que faltam. As do banco saem de projetarParcelas; as digitadas
+  //    seguem a mesma ideia, a partir da última que o usuário lançou.
+  const proj=projetarParcelas(transacoes,ajustes,dict,cartoes,agora,depois+1);
+  const parcItens=proj.itens.map(p=>({...p,
+    estado:p.mesRef<agora?"real":!p.projetada&&p.data&&p.data<=hojeISO?"real":"certo"}));
+  const manualFuturo=Object.values(digitadas).some(c=>c.parc.some(p=>p.mesRef>=agora));
+  Object.values(digitadas).forEach(c=>{
+    c.parc.sort((a,b)=>a.num-b.num);
+    const ult=c.parc[c.parc.length-1];
+    c.parc.forEach(p=>parcItens.push({chave:c.chave,nome:c.nome,cartao:c.cartao,total:c.total,...p,projetada:false}));
+    // Parou de ser lançada antes de agora enquanto as outras seguiram: acabou.
+    if(ult.mesRef<agora&&(manualFuturo||ult.mesRef<mesAnterior(agora))) return;
+    let m=ult.mesRef;
+    for(let n=ult.num+1;n<=c.total;n++){
+      m=mesProximo(m);
+      parcItens.push({chave:c.chave,nome:c.nome,cartao:c.cartao,total:c.total,num:n,mesRef:m,
+        valor:ult.valor,dono:ult.dono,estado:"certo",projetada:true});
+    }
+  });
+  const compras={};
+  parcItens.forEach(p=>{
+    if(p.projetada&&itens[p.mesRef]&&p.dono) add(p.mesRef,"PARC","certo",p.nome,valorDe(p.valor,p.dono,pessoa),
+      {nota:`${String(p.num).padStart(2,"0")}/${String(p.total).padStart(2,"0")}`});
+    const parte=valorDe(p.valor,p.dono,pessoa);
+    if(p.dono&&parte<1) return;           // de outra pessoa, ou lançamento simbólico
+    const c=compras[p.chave]||(compras[p.chave]={chave:p.chave,nome:p.nome,cartao:p.cartao,total:p.total,
+      semDono:!p.dono,dono:p.dono,falta:0,restantes:0,mesFinal:p.mesRef,cel:{},valor:0});
+    const v=p.dono?parte:p.valor;
+    c.cel[p.mesRef]={num:p.num,valor:v,estado:p.estado};
+    if(p.mesRef>c.mesFinal) c.mesFinal=p.mesRef;
+    if(p.mesRef>=agora){ c.falta+=v; c.restantes++; c.valor=v; }
+  });
+  const parcelas=Object.values(compras).filter(c=>c.restantes>0)
+    .sort((a,b)=>a.mesFinal===b.mesFinal?b.falta-a.falta:a.mesFinal<b.mesFinal?-1:1);
+
+  // 5. O que se repete e a média do dia a dia.
+  const vale=(chave,m)=>!(encerrados[chave]&&m>=encerrados[chave]);
+  const fechados=chaves.filter(m=>m<agora&&cru[m].cartao.length).slice(-3);
+  const contaFixa=r=>r.tipo==="DESPESA FIXA"&&r.parcelas!=="PARCELADO"&&valorDe(num(r.valor),r.dono,pessoa)>0;
+  // Envelope: uma conta fixa de consumo (o "Envelope C6") já é a previsão da
+  // categoria dela. O que se gastou nessa categoria antes de o envelope existir
+  // não entra na média, senão seria previsto duas vezes.
+  const comContas=chaves.filter(m=>m<=agora&&cru[m].contas.some(contaFixa)).pop();
+  const envelopes=[...new Set((comContas?cru[comContas].contas.filter(contaFixa):[])
+    .map(r=>categoriaDe(r.transacao,dict,r.obs).categoria)
+    .filter(c=>c&&(CONSUMO.includes(c)||CATEGORIAS[c]==="DES")))];
+  const somaDia=m=>itens[m].filter(x=>x.tipo==="DIA"&&!envelopes.includes(x.categoria)).reduce((a,x)=>a+x.valor,0);
+  const mediaDia=fechados.length?Math.max(0,fechados.reduce((a,m)=>a+somaDia(m),0)/fechados.length):0;
+  const fixas={};
+  let modelo=[],renda=0;
+  const meses=chaves.map(m=>{
+    const resta=m<agora?0:cicloRestante(m,diaFech,hojeISO);
+    const temContas=cru[m].contas.some(r=>r.tipo!=="RENDA");
+    if(temContas) modelo=cru[m].contas.filter(contaFixa);
+    if(m>=agora){
+      if(!temContas) modelo.forEach(r=>{
+        if(vale(chaveRecorrente("CONTA",r.transacao),m))
+          add(m,"CONTA","est",r.transacao,valorDe(num(r.valor),r.dono,pessoa),{nota:"repete"});
+      });
+      if(resta>0) Object.values(assin).forEach(a=>{
+        if(!a.ativa||a.cel[m]||!vale(a.chave,m)) return;
+        a.cel[m]={valor:a.valor,estado:"est"};
+        add(m,"ASSIN","est",a.texto,a.valor,{nota:"repete"});
+      });
+      if(mediaDia*resta>=1) add(m,"DIA","est",resta<1?"O que ainda deve cair até a fatura fechar":"Mercado, combustível, compras…",
+        mediaDia*resta,{nota:"média"});
+      const plano=metasVigentes(metas,m).aporte;
+      const falta=plano?plano.valor-itens[m].filter(x=>x.tipo==="INV").reduce((a,x)=>a+x.valor,0):0;
+      if(falta>=1) add(m,"INV","est","Aporte do plano",falta,{nota:"planejado"});
+    }
+    // As contas fixas de cada mês, para a grade do que se repete.
+    (temContas?cru[m].contas.filter(contaFixa):m>=agora?modelo:[]).forEach(r=>{
+      const k=chaveRecorrente("CONTA",r.transacao),est=!temContas;
+      const v=valorDe(num(r.valor),r.dono,pessoa);
+      const f=fixas[k]||(fixas[k]={chave:k,origem:"CONTA",texto:r.transacao,cel:{},ativa:true,
+        categoria:categoriaDe(r.transacao,dict,r.obs).categoria});
+      f.valor=v; f.dono=r.dono;
+      if(est&&!vale(k,m)) return;
+      f.cel[m]={valor:(f.cel[m]?.valor||0)+v,
+        estado:est?"est":m<agora||(pago[m]||{})[chavePago(m,"CONTA",r)]?"real":"certo"};
+    });
+    const rendaMes=cru[m].contas.filter(r=>r.tipo==="RENDA").reduce((a,r)=>a+valorDe(num(r.valor),r.dono,pessoa),0);
+    if(rendaMes>0) renda=rendaMes;
+    const rendaEst=!(rendaMes>0)&&m>=agora;
+    const soma=f=>itens[m].filter(f).reduce((a,x)=>a+x.valor,0);
+    const tipos={};
+    TIPOS_TEMPO.forEach(t=>{tipos[t.id]={total:soma(x=>x.tipo===t.id),est:soma(x=>x.tipo===t.id&&x.estado==="est")};});
+    const total=soma(()=>true),rd=rendaEst?renda:rendaMes;
+    return{mesRef:m,fase:m<agora?"antes":m===agora?"agora":"depois",resta,
+      itens:[...itens[m]].sort((a,b)=>b.valor-a.valor),tipos,total,
+      real:soma(x=>x.estado==="real"),certo:soma(x=>x.estado==="certo"),est:soma(x=>x.estado==="est"),
+      renda:rd,rendaEst,sobra:rd-total,semDono:semDono[m]};
+  });
+  const futuras=chaves.filter(m=>m>=agora);
+  return{agora,meses,parcelas,mediaDia,mesesMedia:fechados,envelopes,
+    repete:[...Object.values(fixas).filter(f=>futuras.some(m=>f.cel[m])||encerrados[f.chave]),
+      ...Object.values(assin).filter(a=>a.ativa)].map(r=>({...r,fim:encerrados[r.chave]||""}))
+      .sort((a,b)=>b.valor-a.valor)};
 }
 
 // ── Investimentos e caixas (épico Metas e Reserva, H5/H6) ─────────────────────
@@ -2327,7 +2462,7 @@ function projetarParcelas(transacoes,ajustes,dict,cartoes,mesBase,horizonte){
       compras.set(k,c);
     }
     // Mesmo número de parcela vindo duas vezes: a última lida vence.
-    c.conhecidas.set(t.parcelaNum,{mesRef:mes,valor:t.valor});
+    c.conhecidas.set(t.parcelaNum,{mesRef:mes,valor:t.valor,data:t.data});
     if(!c.dono&&ov?.dono) c.dono=ov.dono;
     // A obs vem da parcela que o usuário anotou — pode ser qualquer uma delas.
     if(!c.obs&&ov?.obs) c.obs=ov.obs;
@@ -2362,7 +2497,7 @@ function projetarParcelas(transacoes,ajustes,dict,cartoes,mesBase,horizonte){
     nums.forEach(n=>{
       const p=c.conhecidas.get(n);
       proprias.push({chave:c.chave,nome:c.nome,cartao:c.cartao,dono:c.dono,
-        num:n,total:c.parcelaTotal,mesRef:p.mesRef,valor:p.valor,projetada:false});
+        num:n,total:c.parcelaTotal,mesRef:p.mesRef,valor:p.valor,data:p.data,projetada:false});
     });
 
     // Quitada: o banco está agendando parcelas, mas nenhuma é desta compra.
@@ -2408,6 +2543,7 @@ function projetarParcelas(transacoes,ajustes,dict,cartoes,mesBase,horizonte){
   resumo.sort((a,b)=>a.mesFinal===b.mesFinal?b.falta-a.falta:a.mesFinal.localeCompare(b.mesFinal));
   return{
     compras:resumo,
+    itens,        // todas as parcelas, passadas inclusive (a linha do tempo)
     porMes,
     terminando:resumo.filter(c=>c.terminaEsteMes),
     totalFalta:resumo.reduce((a,c)=>a+c.falta,0),
@@ -2985,10 +3121,6 @@ const ACESSORES_LANC={
   "Dono":r=>rotuloDono(r.dono),"Origem":r=>r.origemRotulo,"Valor":r=>r.valor,"Sua parte":r=>r.parte,
 };
 
-const COLS_PARC_MES=["Compra","Cartão","Parcela","Valor",""];
-const ACESSORES_PARC_MES={
-  "Compra":p=>p.nome,"Cartão":p=>p.cartao,"Parcela":p=>p.num,"Valor":p=>p.valor,
-};
 
 /** Tabela de fatura. Serve tanto para Open Finance quanto para linhas legadas. */
 // Modal de confirmação — substitui as deleções instantâneas sem aviso.
@@ -3886,14 +4018,14 @@ function TelaMes({mesRef,plano,progresso,pendencias,futuros,confianca,reserva,on
         </div>
 
         <div className={CARTAO_E2}>
-          <TopoCartao rotulo="O que vem pela frente" acao="Recorrentes e parcelas" onAcao={()=>onIr("futuro")}/>
+          <TopoCartao rotulo="O que vem pela frente" acao="Linha do tempo" onAcao={()=>onIr("futuro")}/>
           <div className="mt-2.5 grid grid-cols-2 gap-3 md:grid-cols-4">
             {prox.map(p=>(
               <div key={p.mesRef} className="min-w-0">
                 <div className="text-meta text-gf-text-dim">{mesLabelCurto(p.mesRef).toLowerCase()}</div>
                 <div className="mt-0.5 text-strong font-bold tabular-nums">{fmtBRL0(p.total)}</div>
                 <div className="text-micro text-gf-text-muted tabular-nums">
-                  {fmtBRL0(p.rec)} fixos · {fmtBRL0(p.par)} parcelas
+                  {inteiro(p.real+p.certo)} certo · {inteiro(p.est)} estim.
                 </div>
               </div>
             ))}
@@ -4240,17 +4372,6 @@ function TelaPlano({mesRef,plano,serie,metas,onIr,onFiltrar}){
   );
 }
 
-// As duas camadas do compromisso futuro. Par validado no dataviz (dark,
-// superfície #171A20): magenta para o que se repete, azul para o que acaba.
-const COR_REC="#e24d8b", COR_PAR="#338ced";
-
-/**
- * Futuro: "o que vem pela frente?". Em largura cheia, quanto dos próximos 12
- * meses já está comprometido; embaixo, de onde vem isso: os recorrentes (a
- * base que se repete) e as parcelas (que vão acabando). Depois, a reserva.
- *
- * Tudo na parte do Caulin, como as outras telas.
- */
 /**
  * Saldo de fim de mês de uma caixa, em barras, com a meta tracejada. Uma série
  * só: sem legenda, o valor do último mês escrito ao lado da barra.
@@ -5674,154 +5795,430 @@ function PatrimonioManual({itens,onItens,caixas,isMobile}){
   );
 }
 
-function TelaFuturo(pp){
-  const{mesRef,futuros,recorrentes,encerrados,compras,renda,onEncerrar,onVerMes}=pp;
-  const max=Math.max(1,...futuros.map(f=>f.total));
-  const prim=futuros[0];
-  const ativo=r=>!(encerrados[r.chave]&&encerrados[r.chave]<=mesProximo(mesRef));
-  const totRec=recorrentes.filter(ativo).reduce((a,r)=>a+r.valor,0);
-  const recCartao=recorrentes.filter(r=>r.origem==="CARTAO");
-  const recContas=recorrentes.filter(r=>r.origem==="CONTA");
-  const subtotal=itens=>fmtBRL(itens.filter(ativo).reduce((a,r)=>a+r.valor,0));
-  const linhaRec=r=>{
-    const fim=encerrados[r.chave];
-    const on=ativo(r);
-    return(
-      <div key={r.chave} className={cn("flex items-center gap-2.5 border-b border-gf-border-soft py-2",!on&&"opacity-60")}>
-        <PontoCor cor={COR_GRUPO[r.grupo]||C.textMuted}/>
-        <div className="min-w-0 flex-1">
-          <div className={cn("truncate text-body",!on&&"line-through")}>{r.texto||"(sem descrição)"}</div>
-          <div className="truncate text-meta text-gf-text-dim">
-            {[r.categoria||"sem categoria",participantes(r.dono).length>1?`dividido ${rotuloRateio(r.dono)}`:"",
-              r.ultimoMes&&!r.noMes?`última cobrança em ${mesLabelCurto(r.ultimoMes).toLowerCase()}`:"",
-              fim?`encerrado a partir de ${mesLabelCurto(fim)}`:""].filter(Boolean).join(" · ")}
-          </div>
-        </div>
-        <div className="shrink-0 text-right">
-          <div className="text-body tabular-nums"><b>{fmtBRL(r.valor)}</b><span className="text-meta text-gf-text-dim">/mês</span></div>
-          <div className="text-meta text-gf-text-muted tabular-nums">{fmtBRL0(r.valor*12)} por ano</div>
-        </div>
-        <button onClick={()=>onEncerrar(r,fim?"":mesProximo(mesRef))}
-          title={fim?"Voltar a projetar nos próximos meses":"Cancelei: parar de projetar a partir do mês que vem"}
-          className="gf-btn shrink-0 rounded-lg border border-gf-border px-2.5 py-1 text-small text-gf-text-dim hover:border-gf-teal-100 hover:text-gf-text">
-          {fim?"Desfazer":"Encerrar"}
-        </button>
-      </div>
-    );
-  };
-  const parc=parcelasDaPessoa(compras,CASAL[0]);
+// A certeza em três preenchimentos de um matiz só: quanto mais cheio, mais
+// certo. Cor nenhuma aqui quer dizer pessoa nem grupo do plano, e o hachurado
+// separa a estimativa mesmo sem distinguir cor.
+const CERTEZA=[
+  {id:"real",l:"Já caiu",      nota:"na fatura ou já pago",                fundo:"#7db8f5",tinta:"#0F1115"},
+  {id:"certo",l:"Certo",       nota:"parcela contratada ou conta lançada", fundo:"#2b6cb3",tinta:"#FFFFFF"},
+  {id:"est",  l:"Estimativa",  nota:"o que se repete, a média e o plano",
+    fundo:"repeating-linear-gradient(135deg,#2b6cb355 0 3px,transparent 3px 7px)",borda:"#4a7fb8",tinta:C.textDim},
+];
+const certezaDe=id=>CERTEZA.find(c=>c.id===id);
+const estiloCerteza=id=>{const c=certezaDe(id);
+  return{background:c.fundo,color:c.tinta,boxShadow:c.borda?`inset 0 0 0 1px ${c.borda}`:undefined};};
+const inteiro=v=>{const n=Math.round(v);return(n<0?"−":"")+Math.abs(n).toLocaleString("pt-BR");};
+const mesMin=m=>mesLabelCurto(m).toLowerCase();
 
+/** O Pluggy cola a cidade e o país no nome da loja; aqui a lista é para ler. */
+function nomeLoja(t){
+  const s=String(t||"").replace(/\s+/g," ").trim();
+  const c=s.replace(/\s*(sao paulo|guarulhos|osasco|curitiba|san francisco)\s*(bra|usa)$/i,"").trim();
+  return c||s;
+}
+
+function AmostraCerteza({id,className}){
+  return <span className={cn("inline-block h-3 w-4 shrink-0 rounded-[3px]",className)} style={estiloCerteza(id)}/>;
+}
+function LegendaCerteza({renda}){
   return(
-    <div className="flex flex-col gap-3.5">
-      <div className={CARTAO_E2}>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Rotulo className="flex-1">Já comprometido nos próximos meses · a sua parte</Rotulo>
-          <span className="flex items-center gap-3 text-meta text-gf-text-dim">
-            <span className="inline-flex items-center gap-1.5"><PontoCor cor={COR_REC}/>Recorrentes</span>
-            <span className="inline-flex items-center gap-1.5"><PontoCor cor={COR_PAR}/>Parcelas</span>
-          </span>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-gf-text-dim">
+      {CERTEZA.map(c=>(
+        <span key={c.id} className="inline-flex items-center gap-1.5">
+          <AmostraCerteza id={c.id}/><b className="font-semibold text-gf-text">{c.l}</b>
+          <span className="hidden lg:inline">{c.nota}</span>
+        </span>
+      ))}
+      {renda&&<span className="inline-flex items-center gap-1.5"><span className="inline-block h-0.5 w-4 bg-gf-text"/>Renda</span>}
+    </div>
+  );
+}
+
+/** Seção numerada: número, título e uma linha técnica, como em Investimentos. */
+function TopoTempo({n,titulo,nota,children}){
+  return(
+    <div className="mb-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+      <span className="text-strong font-bold text-gf-text-muted tabular-nums">{n}</span>
+      <h2 className="m-0 text-lead font-bold">{titulo}</h2>
+      <span className="min-w-0 flex-1 text-small text-gf-text-dim">{nota}</span>
+      {children}
+    </div>
+  );
+}
+
+/** Em que pé está a fatura do mês, com as datas. */
+function situacaoDoMes(m,fech,venc){
+  const mm=String(mesPartes(m.mesRef).mesIdx+1).padStart(2,"0");
+  const d=x=>x?`${String(x).padStart(2,"0")}/${mm}`:"";
+  const v=d(venc),f=d(fech);
+  if(m.fase==="antes") return{curto:"passou",longo:v?`Fatura venceu em ${v}`:"Mês encerrado"};
+  if(m.resta<=0) return{curto:"a pagar",longo:`Fatura fechada${v?`, vence em ${v}`:""}`};
+  if(m.resta<1) return{curto:"aberta",longo:`Fatura aberta${f?`, fecha em ${f}`:""}${v?`, vence em ${v}`:""}`};
+  return{curto:"futuro",longo:`Fatura ainda não abriu${v?`, vence em ${v}`:""}`};
+}
+
+// Uma coluna por mês, a MESMA na barra, na tabela, nas parcelas e nas
+// assinaturas: descer o olho por uma coluna é ler o mesmo mês.
+const colunasTempo=n=>({display:"grid",gridTemplateColumns:`230px repeat(${n},minmax(0,1fr))`});
+
+/** Um mês nas grades de parcelas e do que se repete. */
+function CelTempo({c,children,titulo}){
+  return(
+    <div className="px-0.5 py-1.5">
+      {c&&<div title={titulo} style={estiloCerteza(c.estado)}
+        className="grid h-6 place-items-center overflow-hidden rounded-[5px] text-micro font-semibold tabular-nums">{children}</div>}
+    </div>
+  );
+}
+
+/** Rótulos dos meses no topo de uma grade, com o de agora marcado. */
+function CabecaMeses({meses,rotulo}){
+  return(
+    <div style={colunasTempo(meses.length)} className="border-b border-gf-border">
+      <div className="py-1.5 text-micro font-bold tracking-[0.07em] text-gf-text-muted uppercase">{rotulo}</div>
+      {meses.map(m=>(
+        <div key={m.mesRef} className={cn("rounded-t-md py-1.5 text-center text-meta",
+          m.fase==="agora"?"bg-gf-surface-alt font-bold text-gf-teal-600":"text-gf-text-dim")}>{mesMin(m.mesRef)}</div>
+      ))}
+    </div>
+  );
+}
+
+/** A linha do tempo no desktop: a barra e a tabela de cada mês, na mesma coluna. */
+function GradeTempo({meses,foco,onFoco}){
+  const max=Math.max(1,...meses.map(m=>Math.max(m.total,m.renda)));
+  const cols=colunasTempo(meses.length);
+  const nFase=f=>meses.filter(m=>m.fase===f).length;
+  const col=m=>cn("gf-btn min-w-0 px-0.5 text-center tabular-nums",
+    m.fase==="agora"&&"bg-gf-surface-alt",m.mesRef===foco&&"bg-gf-teal-50");
+  const linha=(rotulo,valor,opc={})=>(
+    <div key={rotulo} style={cols} className={cn("text-small",opc.topo&&"border-t border-gf-border",opc.forte&&"font-bold")}>
+      <div className={cn("flex items-center py-1.5",opc.forte?"text-gf-text":"text-gf-text-dim")}>{rotulo}</div>
+      {meses.map(m=>{
+        const{v,est,cor}=valor(m);
+        return(
+          <button key={m.mesRef} tabIndex={-1} onClick={()=>onFoco(m.mesRef)}
+            className={cn(col(m),"py-1.5",cor||(est?"text-gf-text-dim":"text-gf-text"))}>
+            {Math.abs(v)<0.5?<span className="text-gf-text-muted">–</span>:<>{est?"~":""}{inteiro(v)}</>}
+          </button>
+        );
+      })}
+    </div>
+  );
+  return(
+    <div className="overflow-x-auto">
+      <div className="min-w-[900px]">
+        <div style={cols} className="mb-1 text-micro font-bold tracking-[0.07em] uppercase">
+          <div/>
+          {[["antes","Já passou"],["agora","Agora"],["depois","Vem pela frente"]].map(([f,l])=>nFase(f)>0&&(
+            <div key={f} style={{gridColumn:`span ${nFase(f)}`}}
+              className={cn("mx-0.5 truncate border-b-2 pb-1 text-center",
+                f==="agora"?"border-gf-teal-600 text-gf-teal-600":"border-gf-border text-gf-text-muted")}>{l}</div>
+          ))}
         </div>
-        <div className="mt-3 grid h-[150px] grid-cols-12 items-end gap-1">
-          {futuros.map(f=>(
-            <button key={f.mesRef} onClick={()=>onVerMes(f.mesRef)} disabled={!f.total}
-              title={`${mesLabel(f.mesRef)}: ${fmtBRL(f.total)} · recorrentes ${fmtBRL(f.rec)} · parcelas ${fmtBRL(f.par)} (${f.qtdParcelas})`}
-              className="gf-btn flex h-full flex-col items-center justify-end gap-0.5 rounded disabled:cursor-default">
-              {f.par>0&&<div className="w-[70%] rounded-t" style={{height:f.par/max*100+"%",background:COR_PAR}}/>}
-              {f.rec>0&&<div className={cn("w-[70%]",f.par>0?"":"rounded-t")} style={{height:f.rec/max*100+"%",background:COR_REC}}/>}
+        <div style={cols}>
+          <div className="flex flex-col justify-end pb-1 text-meta text-gf-text-muted">Saídas do mês, na sua parte</div>
+          {meses.map(m=>(
+            <button key={m.mesRef} onClick={()=>onFoco(m.mesRef)} aria-pressed={m.mesRef===foco}
+              aria-label={`${mesLabel(m.mesRef)}: ${fmtBRL0(m.total)}`}
+              title={`${mesLabel(m.mesRef)}: ${fmtBRL(m.total)}\n`+CERTEZA.filter(c=>m[c.id]>0.5).map(c=>`${c.l}: ${fmtBRL(m[c.id])}`).join("\n")+
+                `\nRenda${m.rendaEst?" (repete a última)":""}: ${fmtBRL(m.renda)}`}
+              className={cn(col(m),"relative h-[190px] rounded-t-md")}>
+              <span className="absolute inset-x-[18%] bottom-0 flex flex-col-reverse gap-0.5" style={{height:"100%"}}>
+                {CERTEZA.map(c=>m[c.id]>0.5&&(
+                  <span key={c.id} className="block w-full shrink-0 rounded-[3px]"
+                    style={{height:`calc(${Math.max(0,m[c.id])/max*92}% - 2px)`,...estiloCerteza(c.id)}}/>
+                ))}
+              </span>
+              {m.renda>0&&<span className="absolute inset-x-[8%] border-t-2 border-gf-text"
+                style={{bottom:m.renda/max*92+"%",borderStyle:m.rendaEst?"dashed":"solid"}}/>}
             </button>
           ))}
         </div>
-        <div className="mt-1 grid grid-cols-12 gap-1">
-          {futuros.map(f=><div key={f.mesRef} className="text-center text-micro text-gf-text-muted">{mesLabelCurto(f.mesRef).slice(0,3).toLowerCase()}</div>)}
+        <div style={cols} className="border-t border-gf-border">
+          <div/>
+          {meses.map(m=>(
+            <button key={m.mesRef} tabIndex={-1} onClick={()=>onFoco(m.mesRef)} className={cn(col(m),"py-1.5")}>
+              <span className={cn("block text-small font-bold",m.fase==="agora"?"text-gf-teal-600":"text-gf-text")}>{mesMin(m.mesRef)}</span>
+              <span className="block text-micro text-gf-text-muted">{situacaoDoMes(m).curto}</span>
+            </button>
+          ))}
         </div>
-        {prim&&(
-          <p className="mt-2.5 mb-0 text-small leading-relaxed text-gf-text-dim">
-            Em {mesLabelCurto(prim.mesRef)} já estão comprometidos <b className="text-gf-text tabular-nums">{fmtBRL0(prim.total)}</b> antes
-            de qualquer compra nova: {fmtBRL0(prim.rec)} de recorrentes e {fmtBRL0(prim.par)} de parcelas
-            {renda>0?<> ({pctBR(prim.total/renda*100)} da renda deste mês)</>:null}. Clique num mês para ver o que compõe a barra.
-          </p>
-        )}
+        {TIPOS_TEMPO.map((t,i)=>linha(t.l,m=>({v:m.tipos[t.id].total,est:m.tipos[t.id].est>m.tipos[t.id].total/2}),{topo:i===0}))}
+        {linha("Total de saídas",m=>({v:m.total,est:m.est>0.5}),{topo:true,forte:true})}
+        {linha("Renda",m=>({v:m.renda,est:m.rendaEst}))}
+        {linha("Sobra",m=>({v:m.sobra,est:m.est>0.5||m.rendaEst,cor:m.sobra<0?"text-gf-red-600":"text-gf-green-600"}),{forte:true})}
       </div>
+    </div>
+  );
+}
 
-      {/* Os recorrentes do cartão à esquerda; à direita as parcelas e, embaixo,
-          as contas fixas. Num cartão só, os recorrentes tinham o dobro da altura
-          das parcelas e a coluna da direita ficava vazia pela metade. */}
-      <div className={cn(DUAS_COLUNAS,"md:grid-cols-2")}>
-        <div className={cn(CARTAO_E2,ESTICA)}>
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <Rotulo className="flex-1">Gastos recorrentes</Rotulo>
-            <span className="text-small text-gf-text-dim tabular-nums">
-              <b className="text-gf-text">{fmtBRL0(totRec)}</b>/mês · {fmtBRL0(totRec*12)} por ano
+/** No celular a linha do tempo desce: um mês por linha, a barra deitada. */
+function ListaTempo({meses,foco,onFoco}){
+  const max=Math.max(1,...meses.map(m=>m.total));
+  return(
+    <div>
+      {meses.map((m,i)=>(
+        <div key={m.mesRef}>
+          {(i===0||meses[i-1].fase!==m.fase)&&(
+            <Rotulo className={cn("mt-3 mb-1",m.fase==="agora"&&"text-gf-teal-600")}>
+              {m.fase==="antes"?"Já passou":m.fase==="agora"?"Agora":"Vem pela frente"}</Rotulo>
+          )}
+          <button onClick={()=>onFoco(m.mesRef)} aria-pressed={m.mesRef===foco}
+            className={cn("gf-btn grid min-h-[44px] w-full grid-cols-[52px_minmax(0,1fr)_84px] items-center gap-2 rounded-lg px-1.5 text-left",
+              m.mesRef===foco&&"bg-gf-teal-50")}>
+            <span className="text-small font-semibold">{mesMin(m.mesRef)}</span>
+            <span className="flex h-4 gap-0.5">
+              {CERTEZA.map(c=>m[c.id]>0.5&&<span key={c.id} className="block h-full rounded-[3px]"
+                style={{width:m[c.id]/max*100+"%",...estiloCerteza(c.id)}}/>)}
             </span>
-          </div>
-          {recorrentes.length===0&&(
-            <p className="mt-2 mb-0 text-small text-gf-text-dim">
-              Nada recorrente nos últimos meses. Recorrente é a compra do cartão classificada como
-              RECORRENTE e a conta lançada como DESPESA FIXA.
-            </p>
-          )}
-          {recCartao.length>0&&(
-            <>
-              <Rotulo className="mt-3.5">No cartão · assinaturas e seguros</Rotulo>
-              {recCartao.map(linhaRec)}
-              <div className="flex items-center py-1.5 text-small">
-                <span className="flex-1 text-gf-text-dim">Subtotal no cartão</span>
-                <b className="tabular-nums">{subtotal(recCartao)}/mês</b>
-              </div>
-            </>
-          )}
-          {recContas.length>0&&(
-            <div className="mt-1 text-small text-gf-text-dim tabular-nums">
-              + {subtotal(recContas)}/mês em contas fixas, ao lado
-            </div>
-          )}
-          <p className="mt-2 mb-0 text-micro text-gf-text-muted">
-            Encerrar não apaga nada: o item só deixa de ser projetado a partir do mês que vem.
-          </p>
+            <span className="text-right tabular-nums">
+              <span className="block text-body font-bold">{m.est>0.5?"~":""}{inteiro(m.total)}</span>
+              <span className={cn("block text-micro",m.sobra<0?"text-gf-red-600":"text-gf-text-dim")}>
+                {m.sobra<0?"falta":"sobra"} {inteiro(Math.abs(m.sobra))}</span>
+            </span>
+          </button>
         </div>
+      ))}
+    </div>
+  );
+}
 
-        <div className={COLUNA}>
-          <div className={cn(CARTAO_E2,!recContas.length&&ESTICA)}>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <Rotulo className="flex-1">Compras parceladas</Rotulo>
-              <span className="text-small text-gf-text-dim tabular-nums">
-                faltam <b className="text-gf-text">{fmtBRL0(parc.reduce((a,c)=>a+c.faltaParte,0))}</b>
-              </span>
+/** Um bloco do mês aberto: os itens de uma certeza (ou de um tipo, no passado). */
+function BlocoDoMes({titulo,nota,amostra,itens,vazio}){
+  const [tudo,setTudo]=useState(false);
+  const LIM=5;
+  const total=itens.reduce((a,x)=>a+x.valor,0);
+  return(
+    <div className="flex min-w-0 flex-col rounded-xl border border-gf-border-soft bg-gf-bg p-3">
+      <div className="flex items-center gap-2">
+        {amostra&&<AmostraCerteza id={amostra}/>}
+        <span className="flex-1 text-strong font-bold">{titulo}</span>
+        <span className="text-strong font-bold tabular-nums">{fmtBRL0(total)}</span>
+      </div>
+      <div className="text-meta text-gf-text-dim">{nota}</div>
+      {itens.length===0&&<p className="mt-3 mb-0 text-small text-gf-text-muted">{vazio}</p>}
+      {TIPOS_TEMPO.map(t=>{
+        const l=itens.filter(x=>x.tipo===t.id&&Math.abs(x.valor)>=1);
+        if(!l.length) return null;
+        const cabeca=titulo!==t.l;   // bloco de um tipo só já diz o nome no título
+        // Só corta se esconder pelo menos dois: "mais 1" ocuparia a linha dele.
+        const corta=!tudo&&l.length>LIM+1;
+        const vis=corta?l.slice(0,LIM):l;
+        const resto=l.slice(vis.length);
+        return(
+          <div key={t.id} className="mt-2.5">
+            <div className={cn("flex border-b border-gf-border-soft pb-0.5 text-micro font-bold tracking-[0.07em] text-gf-text-muted uppercase",!cabeca&&"hidden")}>
+              <span className="flex-1">{t.l}</span>
+              <span className="tabular-nums">{inteiro(l.reduce((a,x)=>a+x.valor,0))}</span>
             </div>
-            {parc.length===0&&<p className="mt-2 mb-0 text-small text-gf-text-dim">Nenhuma compra parcelada em curso.</p>}
-            {parc.map(c=>(
-              <div key={c.chave} className="flex items-center gap-3 border-b border-gf-border-soft py-2.5">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-body">
-                    <span className="truncate">{c.nome}</span>
-                    <span className="shrink-0 rounded bg-gf-surface-alt px-1.5 text-micro text-gf-text-dim tabular-nums">
-                      {String(c.proximaNum).padStart(2,"0")}/{String(c.parcelaTotal).padStart(2,"0")}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 max-w-[220px]"><Trilho pct={c.pagas/c.parcelaTotal*100} cor={C.blue600}/></div>
-                </div>
-                <div className="shrink-0 text-right">
-                  {c.semDono
-                    ?<div className="inline-flex items-center gap-1 text-meta font-semibold text-gf-amber-600"><TriangleAlert className="size-3.5"/>sem dono</div>
-                    :<div className="text-body tabular-nums"><b>{fmtBRL(c.parte)}</b><span className="text-meta text-gf-text-dim">/mês</span></div>}
-                  <div className="text-meta text-gf-text-dim">
-                    {c.restantes<=1?"última parcela":`termina em ${mesLabelCurto(c.mesFinal)} · faltam ${fmtBRL0(c.semDono?c.falta:c.faltaParte)}`}
-                  </div>
-                </div>
+            {vis.map((x,i)=>(
+              <div key={i} className="flex items-baseline gap-2 py-1 text-small" title={x.texto}>
+                <span className="min-w-0 flex-1 truncate">{nomeLoja(x.texto)}</span>
+                {x.tipo==="PARC"&&/^\d+\/\d+$/.test(x.nota)&&<span className="shrink-0 text-meta text-gf-text-muted tabular-nums">{x.nota}</span>}
+                <span className="shrink-0 tabular-nums">{fmtBRL(x.valor)}</span>
               </div>
             ))}
+            {resto.length>0&&(
+              <button onClick={()=>setTudo(true)} className="gf-btn w-full py-1 text-left text-small text-gf-teal-600">
+                + {resto.length} lançamentos · {fmtBRL0(resto.reduce((a,x)=>a+x.valor,0))}
+              </button>
+            )}
           </div>
+        );
+      })}
+      {tudo&&<button onClick={()=>setTudo(false)} className="gf-btn mt-1 py-1 text-left text-small text-gf-teal-600">Mostrar menos</button>}
+    </div>
+  );
+}
 
-          {recContas.length>0&&(
-            <div className={cn(CARTAO_E2,ESTICA)}>
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <Rotulo className="flex-1">Contas fixas</Rotulo>
-                <span className="text-small text-gf-text-dim tabular-nums"><b className="text-gf-text">{subtotal(recContas)}</b>/mês</span>
-              </div>
-              <div className="mt-1.5">{recContas.map(linhaRec)}</div>
-            </div>
-          )}
+/**
+ * Futuro: o antes, o agora e o depois numa linha do tempo só, ancorada em HOJE
+ * (não no mês do seletor, que some nesta tela). A pergunta que organiza tudo é
+ * "isto já aconteceu, vai acontecer com certeza, ou é estimativa?".
+ *
+ *   1 Linha do tempo   quanto sai em cada mês e com que certeza
+ *   2 O mês            o que compõe o mês clicado, separado pela certeza
+ *   3 Parcelas         quando cada compra termina
+ *   4 O que se repete  assinaturas e contas fixas, com o que já foi cobrado
+ */
+function TelaFuturo({linha:lt,fech,venc,isMobile,onEncerrar,onIr}){
+  // Nulo = agora. Guardar o mês aqui congelaria o de antes de os cartões carregarem.
+  const [escolhido,setFoco]=useState(null);
+  const foco=escolhido||lt.agora;
+  const{meses}=lt;
+  const iAgora=meses.findIndex(m=>m.fase==="agora");
+  const ag=meses[iAgora],prox=meses[iAgora+1];
+  const iFoco=Math.max(0,meses.findIndex(m=>m.mesRef===foco));
+  const m=meses[iFoco];
+  const sit=situacaoDoMes(m,fech,venc);
+  const frente=meses.slice(iAgora);
+  const pior=frente.reduce((a,x)=>x.sobra<a.sobra?x:a,frente[0]);
+  const faltaParc=lt.parcelas.filter(c=>!c.semDono).reduce((a,c)=>a+c.falta,0);
+  const daqui3=frente[Math.min(3,frente.length-1)];
+  const vaiPara=id=>document.getElementById(id)?.scrollIntoView({behavior:"smooth",block:"start"});
+  const mediaTxt=lt.mesesMedia.length?`média de ${lt.mesesMedia.map(x=>mesMin(x).slice(0,3)).join(", ")}: ${fmtBRL0(lt.mediaDia)}/mês${lt.envelopes.length?`, sem ${lt.envelopes.join(" e ")}, que já é conta fixa`:""}`:"sem meses fechados para a média";
+  const pctCerto=x=>x.total>0?Math.round((x.real+x.certo)/x.total*100):0;
+  const partes=x=>CERTEZA.filter(c=>x[c.id]>0.5).map(c=>`${fmtBRL0(x[c.id])} ${c.id==="real"?"já caiu":c.id==="certo"?"certo":"estimado"}`).join(" · ");
+  const abreMes=k=>{setFoco(k);vaiPara("fut-mes");};
+  const kpis=[
+    {k:"ag",r:`Agora · ${mesMin(ag.mesRef)}`,v:ag.total,s:partes(ag),ir:()=>abreMes(ag.mesRef)},
+    prox&&{k:"px",r:`Próximo mês · ${mesMin(prox.mesRef)}`,v:prox.total,
+      s:`${pctCerto(prox)}% já é certo · ${prox.sobra<0?"faltam":"sobram"} ${fmtBRL0(Math.abs(prox.sobra))}`,ir:()=>abreMes(prox.mesRef)},
+    {k:"pi",r:`Mês mais apertado · ${mesMin(pior.mesRef)}`,v:pior.sobra,cor:pior.sobra<0?"text-gf-red-600":"",
+      s:`${pior.sobra<0?"falta":"sobra"} prevista, com ${fmtBRL0(pior.total)} de saídas`,ir:()=>abreMes(pior.mesRef)},
+    {k:"pa",r:"Parcelas a pagar",v:faltaParc,
+      s:`${fmtBRL0(ag.tipos.PARC.total)} em ${mesMin(ag.mesRef)} → ${fmtBRL0(daqui3.tipos.PARC.total)} em ${mesMin(daqui3.mesRef)}`,ir:()=>vaiPara("fut-parc")},
+  ].filter(Boolean);
+  const blocos=m.fase==="antes"
+    ?[["Contas e investimento",["CONTA","INV"]],["Assinaturas e parcelas",["ASSIN","PARC"]],["Dia a dia",["DIA"]]].map(([t,ts])=>(
+      {k:t,titulo:t,nota:t==="Dia a dia"?"mercado, combustível e compras avulsas":"valores que saíram",
+        itens:m.itens.filter(x=>ts.includes(x.tipo)),vazio:"Nada neste mês."}))
+    :[
+      {k:"real",titulo:"Já caiu",amostra:"real",nota:"na fatura ou já marcado como pago",vazio:"Nada caiu neste mês ainda."},
+      {k:"certo",titulo:"Certo, ainda vai cair",amostra:"certo",nota:"parcela contratada ou conta já lançada",vazio:"Nenhuma parcela nem conta lançada."},
+      {k:"est",titulo:"Estimativa",amostra:"est",nota:m.resta>0?mediaTxt:"a fatura fechou: nada mais a estimar no cartão",vazio:"Nada estimado."},
+    ].map(b=>({...b,itens:m.itens.filter(x=>x.estado===b.k)}));
+  const progresso=r=>r.fim?`encerrado a partir de ${mesMin(r.fim)}`:r.categoria||"sem categoria";
+  const btEncerrar=r=>(
+    <button onClick={()=>onEncerrar(r,r.fim?"":mesProximo(lt.agora))}
+      title={r.fim?"Voltar a projetar nos próximos meses":"Cancelei: parar de projetar a partir do mês que vem"}
+      className="gf-btn shrink-0 rounded-md border border-gf-border px-1.5 py-0.5 text-meta text-gf-text-dim hover:border-gf-teal-100 hover:text-gf-text">
+      {r.fim?"Desfazer":"Encerrar"}
+    </button>
+  );
+  const terminaEm=c=>c.restantes<=1?`última em ${mesMin(c.mesFinal)}`:`até ${mesMin(c.mesFinal)}`;
+  const grupos=[["ASSIN","Assinaturas no cartão",lt.repete.filter(r=>r.origem==="CARTAO")],
+    ["CONTA","Contas fixas",lt.repete.filter(r=>r.origem==="CONTA")]].filter(g=>g[2].length);
+
+  return(
+    <div className="flex flex-col gap-3.5">
+      <div className="grid grid-cols-2 gap-2.5 md:gap-3.5 xl:grid-cols-4">
+        {kpis.map(x=>(
+          <button key={x.k} onClick={x.ir} className={cn(CARTAO_E2,"gf-btn flex flex-col items-start text-left hover:border-gf-teal-100")}>
+            <Rotulo>{x.r}</Rotulo>
+            <span className={cn("mt-1.5 block text-title leading-tight font-bold tabular-nums",x.cor)}>{fmtBRL0(x.v)}</span>
+            <span className="mt-1 block text-meta text-gf-text-dim tabular-nums">{x.s}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className={CARTAO_E2}>
+        <TopoTempo n="1" titulo="Linha do tempo" nota="Clique num mês para abrir a composição dele na seção 2."/>
+        <div className="mb-3"><LegendaCerteza renda={!isMobile}/></div>
+        {isMobile?<ListaTempo meses={meses} foco={m.mesRef} onFoco={abreMes}/>
+          :<GradeTempo meses={meses} foco={m.mesRef} onFoco={setFoco}/>}
+        <p className="mt-2.5 mb-0 text-meta text-gf-text-muted">
+          ~ é estimado, no todo ou na maior parte. Dia a dia: {mediaTxt}. Investimento: o aporte do plano quando ainda não foi lançado.
+          Conta fixa e renda sem lançamento repetem o último mês lançado.
+        </p>
+      </div>
+
+      <div id="fut-mes" className={cn(CARTAO_E2,"scroll-mt-20")}>
+        <TopoTempo n="2" titulo={mesLabel(m.mesRef)} nota={sit.longo}>
+          <span className="flex items-center gap-1">
+            {[[-1,"Mês anterior",ChevronLeft],[1,"Próximo mês",ChevronRight]].map(([d,l,Icone])=>(
+              <button key={d} title={l} aria-label={l} disabled={!meses[iFoco+d]} onClick={()=>setFoco(meses[iFoco+d].mesRef)}
+                className="gf-btn grid size-8 place-items-center rounded-lg border border-gf-border text-gf-text-dim disabled:opacity-30">
+                <Icone className="size-4"/></button>
+            ))}
+          </span>
+        </TopoTempo>
+        <div className="mb-3 flex flex-wrap gap-x-6 gap-y-1 text-body tabular-nums">
+          <span className="text-gf-text-dim">Saídas <b className="text-gf-text">{fmtBRL0(m.total)}</b></span>
+          <span className="text-gf-text-dim">Renda{m.rendaEst?" (repete a última)":""} <b className="text-gf-text">{fmtBRL0(m.renda)}</b></span>
+          <span className="text-gf-text-dim">{m.sobra<0?"Falta":"Sobra"}{m.fase==="antes"?"":" prevista"} <b className={m.sobra<0?"text-gf-red-600":"text-gf-green-600"}>{fmtBRL0(Math.abs(m.sobra))}</b></span>
+          {m.fase==="agora"&&m.est>0.5&&<span className="text-gf-text-muted">sem as estimativas, {fmtBRL0(m.sobra+m.est)}: o número da tela Mês</span>}
         </div>
+        {m.semDono.n>0&&(
+          <div className="mb-3 flex items-center gap-2 text-small text-gf-amber-600">
+            <TriangleAlert className="size-3.5 shrink-0"/>
+            <span>{m.semDono.n} {m.semDono.n===1?"compra sem dono":"compras sem dono"} ({fmtBRL0(m.semDono.valor)}), fora da conta.</span>
+            <button onClick={()=>onIr("lanc")} className="gf-btn rounded text-gf-teal-600">Revisar ›</button>
+          </div>
+        )}
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+          {blocos.map(b=><BlocoDoMes key={m.mesRef+b.k} titulo={b.titulo} nota={b.nota} amostra={b.amostra} itens={b.itens} vazio={b.vazio}/>)}
+        </div>
+      </div>
+
+      <div id="fut-parc" className={cn(CARTAO_E2,"scroll-mt-20")}>
+        <TopoTempo n="3" titulo="Parcelas em curso"
+          nota={lt.parcelas.length?`${lt.parcelas.length} compras, faltam ${fmtBRL0(faltaParc)}. O número é o da parcela; a ordem é a de término.`:"Nenhuma compra parcelada em curso."}/>
+        {lt.parcelas.length>0&&(isMobile?lt.parcelas.map(c=>(
+          <div key={c.chave} className="border-b border-gf-border-soft py-2.5 last:border-b-0">
+            <div className="flex items-baseline gap-2 text-body">
+              <span className="min-w-0 flex-1 truncate">{nomeLoja(c.nome)}</span>
+              <b className="tabular-nums">{fmtBRL(c.valor)}</b><span className="text-meta text-gf-text-dim">/mês</span>
+            </div>
+            <div className="mt-1.5"><Trilho pct={(c.total-c.restantes)/c.total*100} cor="#7db8f5"/></div>
+            <div className="mt-1 text-meta text-gf-text-dim tabular-nums">
+              {c.semDono&&<b className="text-gf-amber-600">sem dono · </b>}
+              {c.total-c.restantes} de {c.total} pagas · {terminaEm(c)} · faltam {fmtBRL0(c.falta)}</div>
+          </div>
+        )):(
+          <div className="overflow-x-auto"><div className="min-w-[900px]">
+            <CabecaMeses meses={meses} rotulo="Compra"/>
+            {lt.parcelas.map(c=>(
+              <div key={c.chave} style={colunasTempo(meses.length)} className="border-b border-gf-border-soft last:border-b-0">
+                <div className="min-w-0 py-1.5 pr-3">
+                  <div className="truncate text-small" title={c.nome}>{nomeLoja(c.nome)}</div>
+                  <div className="truncate text-meta text-gf-text-dim tabular-nums">
+                    {c.semDono&&<b className="text-gf-amber-600">sem dono · </b>}
+                    {fmtBRL0(c.valor)}/mês · {terminaEm(c)} · faltam {inteiro(c.falta)}</div>
+                </div>
+                {meses.map(x=>{const p=c.cel[x.mesRef];return(
+                  <div key={x.mesRef} className={cn("flex items-center",x.fase==="agora"&&"bg-gf-surface-alt")}>
+                    <div className="w-full"><CelTempo c={p} titulo={p?`${mesLabel(x.mesRef)}: parcela ${p.num} de ${c.total}, ${fmtBRL(p.valor)}`:""}>{p&&`${p.num}/${c.total}`}</CelTempo></div>
+                  </div>);})}
+              </div>
+            ))}
+          </div></div>
+        ))}
+      </div>
+
+      <div className={CARTAO_E2}>
+        <TopoTempo n="4" titulo="O que se repete"
+          nota={`${fmtBRL0(lt.repete.filter(r=>!r.fim).reduce((a,r)=>a+r.valor,0))}/mês. Encerrar não apaga nada: o item deixa de ser previsto a partir do mês que vem.`}/>
+        {grupos.length===0&&<p className="m-0 text-small text-gf-text-dim">
+          Nada se repetindo. Entra aqui a compra do cartão classificada como RECORRENTE e a conta lançada como DESPESA FIXA.</p>}
+        {grupos.map(([id,titulo,linhas],gi)=>(
+          <div key={id} className={gi?"mt-4":""}>
+            {isMobile?(
+              <>
+                <Rotulo className="mb-1">{titulo}</Rotulo>
+                {linhas.map(r=>(
+                  <div key={r.chave} className={cn("flex items-center gap-2.5 border-b border-gf-border-soft py-2",r.fim&&"opacity-60")}>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-body">{nomeLoja(r.texto)}</div>
+                      <div className="truncate text-meta text-gf-text-dim">{progresso(r)}</div>
+                    </div>
+                    <b className="shrink-0 text-body tabular-nums">{fmtBRL(r.valor)}</b>{btEncerrar(r)}
+                  </div>
+                ))}
+              </>
+            ):(
+              <div className="overflow-x-auto"><div className="min-w-[900px]">
+                <CabecaMeses meses={meses} rotulo={titulo}/>
+                {linhas.map(r=>(
+                  <div key={r.chave} style={colunasTempo(meses.length)} className="border-b border-gf-border-soft last:border-b-0">
+                    <div className="flex min-w-0 items-center gap-2 py-1.5 pr-3">
+                      <div className="min-w-0 flex-1">
+                        <div className={cn("truncate text-small",r.fim&&"text-gf-text-dim line-through")} title={r.texto}>{nomeLoja(r.texto)}</div>
+                        <div className="truncate text-meta text-gf-text-dim">{progresso(r)}</div>
+                      </div>
+                      {btEncerrar(r)}
+                    </div>
+                    {meses.map(x=>{const p=r.cel[x.mesRef];return(
+                      <div key={x.mesRef} className={cn("flex items-center",x.fase==="agora"&&"bg-gf-surface-alt")}>
+                        <div className="w-full"><CelTempo c={p} titulo={p?`${mesLabel(x.mesRef)}: ${fmtBRL(p.valor)}, ${certezaDe(p.estado).l.toLowerCase()}`:""}>{p&&inteiro(p.valor)}</CelTempo></div>
+                      </div>);})}
+                  </div>
+                ))}
+              </div></div>
+            )}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -6457,7 +6854,6 @@ export default function App(){
   const [patManual,setPatManual]=useState([]);
   const [ajustes,setAjustes]=useState({});
   const [pedindoSync,setPedindoSync]=useState(false);
-  const [parcelaMes,setParcelaMes]=useState(null);
   const [modal,setModal]=useState(null);
   // No celular o checklist mostra uma pessoa por vez. Empilhado, achar a sua
   // lista custava rolar a lista inteira da outra pessoa.
@@ -6467,7 +6863,6 @@ export default function App(){
   const [gruposAbertos,setGruposAbertos]=useState({});
   // Ordenação das tabelas que moram direto no App (as demais têm o hook no
   // próprio componente).
-  const [sortParcMes,toggleParcMes,definirParcMes]=useSort();
   // Terceiros que usam o cartão. Cadastro reutilizável, para o mesmo nome
   // escrito de duas formas não virar duas pessoas nos totais.
   const [pessoas,setPessoas]=useState([]);
@@ -6973,8 +7368,6 @@ export default function App(){
   const semPosted=bcMes.fechada, ofAbertaChecklist=bcMes.aberta;
   const checklistEmAberto=bcMes.emAberto, ofParaChecklist=bcMes.of, faturaLegado=bcMes.legado;
 
-  // Parcelas futuras: derivadas, não armazenadas. Ver projetarParcelas.
-  const proj=projetarParcelas(ofTransacoes,ajustes,dict,ofCartoes,mesRef,12);
 
   const updF=(id,f,v)=>withSync(mesRef,"fatura",c=>({fatura:c.fatura.map(r=>r.id===id?{...r,[f]:v}:r)}));
   const rmF=id=>withSync(mesRef,"fatura",c=>({fatura:c.fatura.filter(r=>r.id!==id)}));
@@ -7229,17 +7622,14 @@ export default function App(){
   const ck=calcChecklist();
   const progressoEU=progressoDaPessoa(secoesDaPessoa(ck,EU,mesRef),pagoDoMes);
   const encerrados=encerradosDe(ajustes);
-  // Os recorrentes ativos: o mês aberto e os três anteriores (ver recorrentesAtivos).
-  const mesesAntes=[1,2,3].reduce((a)=>[...a,mesAnterior(a.length?a[a.length-1]:mesRef)],[]);
-  const recorrentes=recorrentesAtivos({mesRef,contas,dict,pessoa:EU,
-    cartaoPorMes:[{mesRef,linhas:baseCartao},...mesesAntes.map(m=>{
-      const d=getMes(m);
-      return{mesRef:m,linhas:baseCartaoDoMes({transacoes:ofTransacoes,ajustes,dict,cartoes:ofCartoes,mesRef:m,
-        manual:d.manual,fatura:d.fatura}).linhas};
-    })]});
-  const projFuturo=projetarParcelas(ofTransacoes,ajustes,dict,ofCartoes,mesRef,13);
-  const futuros=compromissosFuturos({recorrentes,encerrados,pessoa:EU,mesRef,meses:12,
-    porMes:projFuturo.porMes});
+  // O antes, o agora e o depois, ancorado em hoje (tela Futuro e o cartão da
+  // tela Mês). São 13 meses de conta: só roda nas telas que a mostram.
+  const hj=new Date();
+  const linhaTempo=tela==="futuro"||tela==="mes"?linhaDoTempo({
+    hojeISO:`${mesKey(hj.getFullYear(),hj.getMonth())}-${String(hj.getDate()).padStart(2,"0")}`,
+    agora:mesAtualKey(ofCartoes),antes:4,depois:8,pessoa:EU,dadosDe:getMes,transacoes:ofTransacoes,
+    ajustes,dict,cartoes:ofCartoes,metas,encerrados,pago}):null;
+  const futuros=linhaTempo?linhaTempo.meses.filter(m=>m.fase==="depois"&&m.mesRef>mesRef):[];
   /** Encerrar (ou desfazer, com mês vazio) a projeção de um recorrente. */
   const encerrarRecorrente=(r,mes)=>setAjuste("REC",r.chave,{mesRefOverride:mes});
   // A reserva: cofrinhos por caixa, a evolução e o que foi aplicado no mês do app.
@@ -7360,8 +7750,10 @@ export default function App(){
         )}
         <span className="flex-1"/>
 
-        {/* Seletor de mês: setas + rótulo clicável (substitui as 12 pílulas fixas) */}
-        <div className="flex shrink-0 items-center rounded-xl border border-gf-border bg-gf-surface p-0.5">
+        {/* Seletor de mês: setas + rótulo clicável. Some no Futuro, que se ancora
+            em hoje e tem a própria escolha de mês. */}
+        <div className={cn("flex shrink-0 items-center rounded-xl border border-gf-border bg-gf-surface p-0.5",
+          tela==="futuro"&&"hidden")}>
           <button className="gf-btn grid size-8 place-items-center rounded-lg text-gf-text-dim"
             title="Mês anterior" aria-label="Mês anterior" onClick={()=>setMesRef(mesAnterior(mesRef))}>
             <ChevronLeft className="size-4"/>
@@ -7417,102 +7809,6 @@ export default function App(){
       )}
 
       {confirmar&&<ConfirmModal {...confirmar} onClose={()=>setConfirmar(null)}/>}
-
-      {parcelaMes&&(
-        <Modal onClose={()=>setParcelaMes(null)} wide>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-            <h3 style={{fontSize:"var(--fs-lead)",fontWeight:600,margin:0,color:C.text}}>
-              O que vem em {mesLabel(parcelaMes.mesRef).toLowerCase()}
-            </h3>
-            <button onClick={()=>setParcelaMes(null)} style={{background:"none",border:"none",cursor:"pointer",color:C.textMuted,fontSize:20}}>✕</button>
-          </div>
-          {parcelaMes.fut&&(
-            <p style={{fontSize:"var(--fs-small)",color:C.textMuted,margin:"0 0 6px"}}>
-              A sua parte: <b style={{color:C.text}} className="tabular-nums">{fmtBRL(parcelaMes.fut.total)}</b>
-              {" "}· {fmtBRL(parcelaMes.fut.rec)} de recorrentes e {fmtBRL(parcelaMes.fut.par)} de parcelas
-            </p>
-          )}
-
-          {/* Recorrentes primeiro: é a base que se repete todo mês, e era o que
-              faltava aqui (o modal só mostrava as parcelas). Valor na sua parte,
-              o mesmo número da barra que se clicou. */}
-          <div className="mt-3 mb-1 flex items-center gap-1.5">
-            <PontoCor cor={COR_REC}/><Rotulo className="flex-1">Recorrentes · {parcelaMes.recorrentes.length}</Rotulo>
-            <span className="text-meta text-gf-text-dim">a sua parte</span>
-          </div>
-          {parcelaMes.recorrentes.length===0
-            ?<p className="mt-1 mb-3 text-small text-gf-text-dim">Nenhum recorrente projetado neste mês.</p>
-            :<div className="mb-3">{parcelaMes.recorrentes.map(r=>(
-              <div key={r.chave} className="flex items-center gap-2.5 border-t border-gf-border-soft py-1.5 text-body">
-                <PontoCor cor={COR_GRUPO[r.grupo]||C.textMuted}/>
-                <span className="min-w-0 flex-1 truncate">{r.texto||"(sem descrição)"}
-                  <span className="ml-1.5 text-meta text-gf-text-muted">{r.origem==="CONTA"?"conta fixa":r.categoria||"cartão"}</span>
-                </span>
-                <span className="shrink-0 font-semibold tabular-nums">{fmtBRL(r.valor)}</span>
-              </div>
-            ))}</div>}
-
-          <div className="mt-1 mb-1 flex items-center gap-1.5">
-            <PontoCor cor={COR_PAR}/><Rotulo className="flex-1">Parcelas · {parcelaMes.qtd}</Rotulo>
-            <span className="text-meta text-gf-text-dim">valor cheio da parcela</span>
-          </div>
-          {parcelaMes.qtd>0&&(
-            <p style={{fontSize:"var(--fs-small)",color:C.textMuted,margin:"0 0 10px"}}>
-              Total {fmtBRL(parcelaMes.total)}
-              {parcelaMes.projetado>0&&<> · {fmtBRL(parcelaMes.projetado)} ainda projetado</>}
-            </p>
-          )}
-          {parcelaMes.qtd===0?<p className="mt-1 mb-0 text-small text-gf-text-dim">Nenhuma parcela neste mês.</p>
-          :isMobile?(
-            <>
-              <BarraOrdenacao cols={COLS_PARC_MES} sort={sortParcMes} definir={definirParcMes}/>
-              <div className="grid grid-cols-1 gap-2">
-                {ordenarLinhas(parcelaMes.itens,sortParcMes,ACESSORES_PARC_MES).map(pp=>(
-                  <div key={pp.chave+pp.num}
-                    className="flex items-start gap-2.5 rounded-xl border border-gf-border-soft bg-gf-surface-alt p-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="line-clamp-2 text-body leading-snug font-medium break-words text-gf-text">{pp.nome}</div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-micro text-gf-text-muted">
-                        <span>{pp.cartao}</span>
-                        <span>·</span>
-                        <span className="tabular-nums">
-                          {String(pp.num).padStart(2,"0")}/{String(pp.total).padStart(2,"0")}
-                        </span>
-                      </div>
-                      <div className="mt-1.5">
-                        {pp.projetada?<Badge color="info">projetada</Badge>:<Badge color="ok">na fatura</Badge>}
-                      </div>
-                    </div>
-                    <span className="shrink-0 text-body font-semibold tabular-nums text-gf-text">
-                      {fmtBRL(pp.valor)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
-          ):(
-          <div style={{overflowX:"auto"}}>
-            <table style={{width:"100%",fontSize:"var(--fs-small)",borderCollapse:"collapse",minWidth:420}}>
-              <Thead cols={COLS_PARC_MES} sort={sortParcMes} toggle={toggleParcMes}/>
-              <tbody>{ordenarLinhas(parcelaMes.itens,sortParcMes,ACESSORES_PARC_MES).map(p=>(
-                <tr key={p.chave+p.num}>
-                  <td style={td}>{p.nome}</td>
-                  <td style={{...td,color:C.textDim,whiteSpace:"nowrap"}}>{p.cartao}</td>
-                  <td style={{...td,color:C.textDim,fontVariantNumeric:"tabular-nums"}}>
-                    {String(p.num).padStart(2,"0")}/{String(p.total).padStart(2,"0")}
-                  </td>
-                  <td style={{...td,fontVariantNumeric:"tabular-nums"}}>{fmtBRL(p.valor)}</td>
-                  <td style={td}>{p.projetada
-                    ?<Badge color="info">projetada</Badge>
-                    :<Badge color="ok">na fatura</Badge>}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
-          )}
-        </Modal>
-      )}
-
 
       {/* O padding inferior no mobile precisa vencer a barra fixa (56px) mais a
           safe area do iPhone, senao a ultima linha de cada tela fica embaixo dela. */}
@@ -7580,14 +7876,9 @@ export default function App(){
         )}
 
         {tela==="futuro"&&(
-          <TelaFuturo mesRef={mesRef} futuros={futuros} recorrentes={recorrentes} encerrados={encerrados}
-            compras={proj.compras} renda={mesPlano.renda}
-            onEncerrar={encerrarRecorrente}
-            onVerMes={m=>{
-              const pm=projFuturo.porMes.find(x=>x.mesRef===m)||{mesRef:m,itens:[],qtd:0,total:0,projetado:0};
-              const rec=recorrentes.filter(r=>!(encerrados[r.chave]&&m>=encerrados[r.chave]));
-              setParcelaMes({...pm,recorrentes:rec,fut:futuros.find(f=>f.mesRef===m)});
-            }}/>
+          <TelaFuturo linha={linhaTempo} isMobile={isMobile} onIr={irParaAlvo}
+            fech={diaDoCartao(ofCartoes,"fechamento")} venc={diaDoCartao(ofCartoes,"vencimento")}
+            onEncerrar={encerrarRecorrente}/>
         )}
 
         {/* Investimentos: por enquanto só a reserva (cofrinhos por caixa). O
